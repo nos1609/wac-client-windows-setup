@@ -42,7 +42,7 @@ jobs:
           .\scripts\test-release.ps1
 
       - name: Build release package
-        run: .\scripts\build-dist.ps1
+        run: .\scripts\build-dist.ps1 -VerifyReleaseChecksum:($env:GITHUB_REF_TYPE -eq "tag")
 
       - name: Verify release package hash
         run: |

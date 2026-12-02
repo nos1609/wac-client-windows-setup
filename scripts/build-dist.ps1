@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
   [string]$OutputRoot = "",
-  [string]$PackageName = "wac-client-windows-setup"
+  [string]$PackageName = "wac-client-windows-setup",
+  [switch]$VerifyReleaseChecksum = ($env:WAC_VERIFY_RELEASE_CHECKSUM -eq "true")
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,9 +80,21 @@ foreach ($item in @(
 
 Assert-NoForbiddenReleaseFiles -Path $packageRoot
 
-Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $zipPath -Force
+$python = Get-Command -Name python3, python -CommandType Application -ErrorAction SilentlyContinue |
+  Select-Object -First 1
+if (-not $python) { throw "Python 3 is required to build the release ZIP." }
+$archiveArgs = @((Join-Path $PSScriptRoot "write-release-zip.py"), $packageRoot, $zipPath)
+& $python.Source @archiveArgs
+if ($LASTEXITCODE -ne 0) { throw "Release ZIP creation failed." }
 $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath
-Set-Content -LiteralPath $hashPath -Encoding ASCII -Value ("{0}  {1}" -f $hash.Hash, (Split-Path -Leaf $zipPath))
+if ($VerifyReleaseChecksum) {
+  $expected = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "release-package.sha256") -Raw).Trim()
+  if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $hash.Hash -ne $expected) {
+    throw "Release ZIP differs from the reviewed SHA256: $($hash.Hash)"
+  }
+}
+$checksumLine = "{0}  {1}`r`n" -f $hash.Hash, (Split-Path -Leaf $zipPath)
+[IO.File]::WriteAllText($hashPath, $checksumLine, [Text.Encoding]::ASCII)
 
 Write-Host ("Package: {0}" -f $packageRoot)
 Write-Host ("Zip:     {0}" -f $zipPath)
