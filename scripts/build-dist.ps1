@@ -94,7 +94,7 @@ if ($VerifyReleaseChecksum) {
   }
 }
 $checksumLine = "{0}  {1}`r`n" -f $hash.Hash, (Split-Path -Leaf $zipPath)
-[IO.File]::WriteAllText($hashPath, $checksumLine, [Text.Encoding]::ASCII)
+[IO.File]::WriteAllText($hashPath, $checksumLine, [Text.UTF8Encoding]::new($false))
 
 Write-Host ("Package: {0}" -f $packageRoot)
 Write-Host ("Zip:     {0}" -f $zipPath)
