@@ -11,6 +11,23 @@ function Resolve-RepoRoot {
   return (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 }
 
+function Find-BuildPython {
+  $probeArgs = @("-I", "-c", "import sys; print(sys.version_info.major, sys.version_info.minor)")
+  foreach ($name in @("python3", "python")) {
+    foreach ($candidate in (Get-Command -Name $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
+      try {
+        $version = & $candidate.Source @probeArgs 2>$null
+        if ($LASTEXITCODE -eq 0 -and "$version" -match '^3 ([0-9]+)$' -and [int]$Matches[1] -ge 8) {
+          return $candidate.Source
+        }
+      } catch {
+        Write-Verbose "Could not run Python version check for $($candidate.Source)."
+      }
+    }
+  }
+  throw "Python 3.8 or later is required to build the release ZIP. Checked python3 and python on PATH."
+}
+
 function Copy-PackageItem {
   param(
     [Parameter(Mandatory = $true)][string]$RepoRoot,
@@ -41,6 +58,7 @@ function Assert-NoForbiddenReleaseFiles {
   }
 }
 
+$python = Find-BuildPython
 $repoRoot = Resolve-RepoRoot
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
   $OutputRoot = Join-Path $repoRoot "dist"
@@ -81,11 +99,8 @@ foreach ($item in @(
 
 Assert-NoForbiddenReleaseFiles -Path $packageRoot
 
-$python = Get-Command -Name python3, python -CommandType Application -ErrorAction SilentlyContinue |
-  Select-Object -First 1
-if (-not $python) { throw "Python 3 is required to build the release ZIP." }
 $archiveArgs = @((Join-Path $PSScriptRoot "write-release-zip.py"), $packageRoot, $zipPath)
-& $python.Source @archiveArgs
+& $python @archiveArgs
 if ($LASTEXITCODE -ne 0) { throw "Release ZIP creation failed." }
 $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath
 if ($VerifyReleaseChecksum) {
