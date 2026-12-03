@@ -16,7 +16,7 @@ foreach ($name in $tracked) {
   }
 }
 Import-Module Pester -MinimumVersion 6.2 -ErrorAction Stop
-$portableTests = @('WacMaintenance.Tests.ps1', 'WacPackage.Tests.ps1') |
+$portableTests = @('WacInstaller.Tests.ps1', 'WacMaintenance.Tests.ps1', 'WacPackage.Tests.ps1') |
   ForEach-Object { Join-Path (Join-Path $root 'tests') $_ }
 $result = Invoke-Pester -Path $portableTests -PassThru
 if ($result.Result -ne 'Passed' -or $result.PassedCount -eq 0) {

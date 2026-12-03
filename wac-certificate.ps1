@@ -467,5 +467,5 @@ function Invoke-WacCertificateRotation {
   Write-WacProtectedMarker $marker
   Write-WacJsonAtomic (Join-Path $dir 'settings.json') $State
   Remove-Item -LiteralPath $pendingPath -Force
-  Write-Log ("Renewed WAC certificate, expires {0:o}" -f $next.NotAfter)
+  Write-Log "Renewed WAC certificate, expires {0:o}" -FormatArgs @($next.NotAfter)
 }

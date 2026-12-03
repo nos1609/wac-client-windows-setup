@@ -19,7 +19,7 @@ if "%errorlevel%"=="0" (
   set "PSHOST=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 )
 
-set "WAC_WAIT_ON_EXIT=1"
+set "WAC_TUI_WAIT_ON_EXIT=1"
 "%PSHOST%" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
 exit /b %errorlevel%
 

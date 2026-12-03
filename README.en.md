@@ -82,9 +82,11 @@ If WAC must open both as `https://localhost:6600` and through an external DNS al
 
 `install-wac.cmd` opens the interactive terminal wizard by default. The wizard uses only built-in PowerShell features, shows a short ready-to-install summary, and keeps the full low-level plan behind a separate `Details` action.
 
-During installation, the wizard avoids opening a separate administrator console when Windows allows it. If the current terminal is already elevated, the engine runs directly from it. If the current terminal is not elevated and Windows sudo is enabled, the wizard only shows the UAC consent prompt and then continues updating the same screen. If Windows sudo is unavailable, the wizard falls back to standard `runas` elevation: UAC starts an elevated child process, while the main window keeps reading the shared setup log. The installer engine itself is run with Windows PowerShell 5.1 so `Enable-PSRemoting` configures classic WinRM instead of only PowerShell 7 configurations.
+The wizard asks for UAC approval when needed. It follows the elevated Windows PowerShell process and displays its final result in the original window. The engine runs without keyboard input.
 
 The install progress is driven by the real `C:\WAC-Diag\wac-setup-install-*.log` file: the progress bar moves only when actual setup phases appear in the log, and the bottom of the screen shows cleaned recent log lines without low-level `RUN`/`EXIT` noise.
+
+The wizard and setup log use the Windows display language. To select a language, run `install-wac.cmd -Language Ru` or `install-wac.cmd -Language En`. The log preserves diagnostic output from external programs.
 
 In `Custom setup`, values are changed directly inside the wizard. Use arrow keys to move by row, `Space` to toggle checkboxes and cycle values, and `Enter` to edit the selected field or press the selected button. Digits and letters remain only as accelerators.
 
@@ -92,7 +94,7 @@ Available fields: install directory, data directory, gateway HTTPS port, service
 
 When the wizard runs on ARM64, the first action screen shows a separate red warning. There is no ARM64 checkbox in custom setup: the interactive wizard adds `-SkipArchitectureCheck` automatically, while direct `wac-setup-engine.ps1` runs still require that switch explicitly.
 
-If WAC was already installed by this package, the wizard reads the protected marker at `%ProgramFiles%\WacClientCertificateMaintenance\wac-setup.json` and shows uninstall as the first action. Normal uninstall removes services, the scheduled task, HTTP.SYS binding, firewall rules, and program files, while keeping WAC data. Full uninstall also removes the WAC data directory and is highlighted as a risky action. During upgrade or certificate recovery, setup checks the legacy installation path against the registered service and moves the marker out of the data directory.
+If WAC was already installed by this package, the wizard reads the protected marker at `%ProgramFiles%\WacClientCertificateMaintenance\wac-setup.json` and offers **Update Windows Admin Center (keep data)** first. Normal uninstall removes services, the scheduled task, HTTP.SYS binding, firewall rules, and program files, while keeping WAC data. Full uninstall also removes the WAC data directory and is highlighted as a risky action. During upgrade or certificate recovery, setup checks the legacy installation path against the registered service and moves the marker out of the data directory.
 
 To upgrade an existing installation to Administration Mode, open PowerShell as administrator in the wrapper directory.
 

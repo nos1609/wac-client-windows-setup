@@ -97,6 +97,34 @@ $script:WacTuiStrings = @{
     En = "Custom setup"
     Ru = "Выборочная установка"
   }
+  Update = @{
+    En = "Update"
+    Ru = "Обновить"
+  }
+  ActionUpdate = @{
+    En = "Update Windows Admin Center (keep data)"
+    Ru = "Обновить Windows Admin Center с сохранением данных"
+  }
+  UpdateReady = @{
+    En = "Ready to update"
+    Ru = "Всё готово к обновлению"
+  }
+  Updating = @{
+    En = "Updating Windows Admin Center"
+    Ru = "Обновление Windows Admin Center"
+  }
+  UpdateComplete = @{
+    En = "Update complete"
+    Ru = "Обновление завершено"
+  }
+  UpdateDetails = @{
+    En = "Update details"
+    Ru = "План обновления"
+  }
+  UpdateSummary = @{
+    En = "Download the current signed Microsoft installer and keep settings and connections."
+    Ru = "Мастер загрузит актуальный подписанный установщик Microsoft и сохранит параметры и подключения."
+  }
   ActionRepair = @{
     En = "Reinstall / repair"
     Ru = "Переустановить / восстановить"
@@ -189,17 +217,9 @@ $script:WacTuiStrings = @{
     En = "Status"
     Ru = "Состояние"
   }
-  SudoInline = @{
-    En = "UAC may ask for confirmation; installation output stays in this window."
-    Ru = "Окно контроля учетных записей может запросить подтверждение; ход установки останется здесь."
-  }
-  SudoOperationInline = @{
-    En = "UAC may ask for confirmation; operation output stays in this window."
-    Ru = "Окно контроля учетных записей может запросить подтверждение; ход операции останется здесь."
-  }
   RunAsInline = @{
-    En = "Windows sudo was not found; UAC will start an elevated helper and this window will keep reading the log."
-    Ru = "Windows sudo не найден; UAC запустит повышенный дочерний процесс, а это окно продолжит читать журнал."
+    En = "Confirm the UAC prompt. This window shows progress until setup finishes."
+    Ru = "Подтвердите запрос UAC. Мастер покажет журнал и дождётся окончания операции."
   }
   CompleteTitle = @{
     En = "Installation complete"
