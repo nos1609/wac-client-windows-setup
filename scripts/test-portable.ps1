@@ -23,9 +23,14 @@ if ($result.Result -ne 'Passed' -or $result.PassedCount -eq 0) {
 
 # The reusable workflow requires a clean checkout before and after the job.
 $work = Join-Path ([IO.Path]::GetTempPath()) ('wac-build-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work | Out-Null
 try {
-  & (Join-Path $PSScriptRoot 'build-dist.ps1') -OutputRoot $work
-  $zip = Join-Path $work 'wac-client-windows-setup.zip'
+  # A relative output path must follow the PowerShell location, including for the checksum.
+  Push-Location -LiteralPath $work
+  try {
+    & (Join-Path $PSScriptRoot 'build-dist.ps1') -OutputRoot 'dist'
+  } finally { Pop-Location }
+  $zip = Join-Path (Join-Path $work 'dist') 'wac-client-windows-setup.zip'
   $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
   if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'Release archive SHA256 mismatch.'

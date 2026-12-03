@@ -45,6 +45,7 @@ $repoRoot = Resolve-RepoRoot
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
   $OutputRoot = Join-Path $repoRoot "dist"
 }
+$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 
 $packageRoot = Join-Path $OutputRoot $PackageName
 $zipPath = Join-Path $OutputRoot "$PackageName.zip"
