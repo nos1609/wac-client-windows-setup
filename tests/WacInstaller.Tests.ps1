@@ -70,6 +70,17 @@
     (Get-WacTuiProgressFromLogLines $lines).Percent | Should -Be 99
   }
 
+  It 'shows that WAC is already current on the final update screen' {
+    $plan = [pscustomobject]@{ LogPath = (Join-Path $TestDrive 'current.log'); UsesRunAs = $false }
+    $config = New-WacTuiConfig
+    $config.Language = 'Ru'
+    $config.Action = 'Update'
+    $state = New-WacTuiInstallRenderState
+    Set-Content -LiteralPath $plan.LogPath -Encoding UTF8 -Value '[10:01:02] [INFO] [phase=AlreadyCurrent] WAC уже актуальна (версия 3.0.0.6).'
+    $null = New-WacTuiInstallStatusLines -Plan $plan -Config $config -ExitCode 0 -Completed:$true -RenderState $state
+    (Get-WacTuiCompleteTitle $config 'Ru' $state.LastPhaseName) | Should -Be 'WAC уже актуальна'
+  }
+
   It 'waits for the installer and reports its exit code <Code>' -TestCases @(
     @{ Code = 0 }, @{ Code = 23 }
   ) {

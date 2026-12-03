@@ -104,6 +104,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\wac-setup-engine.ps1 -
 
 This downloads a fresh Microsoft-signed EXE to a separate directory, extracts it there, and preserves data for an installation with a marker. The default path still supports offline setup from a local EXE or cache. The WAC 2611 installer (WinGet package 3.0.0.6) combines Administration Mode and Virtualization Mode. The wrapper configures the Administration Mode services.
 
+The wizard and `-RefreshInstaller` compare the numeric file version of `Service\WindowsAdminCenter.exe` in the installed WAC and in the signed package before stopping services. Only a newer version is installed. Equal versions report “WAC is already up to date”. An older package, a missing setup marker or service registration, or an unreadable gateway version stops the update with an error.
+
 During an upgrade, setup rebuilds the program directory and the `Updater` data subdirectory from the verified package. Administrators and SYSTEM can write to executable files. The WAC service retains write access to the database and logs. For custom paths, select separate local directories with protected parent directories.
 
 The canonical Microsoft installer URL is `https://aka.ms/WACDownload`. Microsoft Learn uses this URL for the PowerShell installation path for Windows Admin Center.

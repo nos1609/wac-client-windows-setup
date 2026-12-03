@@ -1,4 +1,4 @@
-Describe 'WAC certificate maintenance' {
+﻿Describe 'WAC certificate maintenance' {
   BeforeAll {
     function Assert-FailsWith {
       param([scriptblock]$Operation, [string]$Expected)
@@ -325,6 +325,82 @@ Describe 'WAC certificate maintenance' {
     ($rootMask -band 0xC0040) | Should -Be 0xC0040
     ($parentMask -band 0x1301bf) | Should -Be 0x10000
     ((Get-WacUnsafeAccessMask $TestDrive) -band 0x156) | Should -Be 0x156
+  }
+
+  Context 'Update version gate' {
+    BeforeAll {
+      # Use real PE version resources without installing or launching a gateway.
+      $versionFixtures = @{}
+      foreach ($version in '2.6.9.18', '2.6.10.1', '3.0.0.6', '0.0.0.0') {
+        $path = Join-Path $TestDrive ("gateway-$version.dll")
+        $typeName = 'GatewayFixture' + $version.Replace('.', '_')
+        $source = '[assembly: System.Reflection.AssemblyFileVersion("{0}")] public class {1} {{}}' -f $version, $typeName
+        Add-Type -TypeDefinition $source -OutputAssembly $path
+        $versionFixtures[$version] = $path
+      }
+      $versionFixtures['missing'] = Join-Path $TestDrive 'absent.exe'
+      $versionFixtures['unversioned'] = Join-Path $TestDrive 'plain.exe'
+      [IO.File]::WriteAllText($versionFixtures['unversioned'], 'no version resource')
+    }
+
+    BeforeEach {
+      . (Join-Path $root 'wac-setup-engine.ps1') -WhatIf -Language En -LogPath (Join-Path $TestDrive 'update.log')
+    }
+
+    It 'rejects a leftover protected marker when the gateway service is absent' {
+      if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+        function Get-CimInstance { param($ClassName,$Filter) }
+      }
+      Mock Get-CimInstance { $null }
+      $marker = [pscustomobject]@{installDir=$TestDrive; dataDir=$DataDir}
+      Assert-FailsWith { Assert-WacMarkerDirectories $marker -ProtectedMarker -RequireGatewayService } 'registered WindowsAdminCenter service'
+    }
+
+    It 'leaves the installation before marker migration or service changes on an equal update' {
+      $mainBody = $ast.EndBlock.Statements[-1].Body
+      $gate = @($mainBody.Statements | Where-Object {
+        $_ -is [Management.Automation.Language.IfStatementAst] -and
+          $_.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-WacUpdateRequired' }, $false)
+      })
+      $gate.Count | Should -Be 1
+      foreach ($command in 'Move-WacLegacyMarker','Stop-And-DeleteService','Install-WacPayload') {
+        $mutation = $mainBody.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $command }, $false)
+        ($gate[0].Extent.EndOffset -lt $mutation.Extent.StartOffset) | Should -Be $true
+      }
+      # Run the actual engine gate. A statement after it can run only if the gate allows it.
+      $runGate = [scriptblock]::Create($gate[0].Extent.Text + [Environment]::NewLine + "'continue setup'")
+      $InstallDir = Join-Path $TestDrive 'installed'
+      $serviceDir = New-Item -ItemType Directory -Path (Join-Path $InstallDir 'Service') -Force
+      Copy-Item -LiteralPath $versionFixtures['2.6.9.18'] -Destination (Join-Path $serviceDir.FullName 'WindowsAdminCenter.exe')
+      $RefreshInstaller = $true
+      $payloadSvc = $versionFixtures['2.6.9.18']
+      @(& $runGate).Count | Should -Be 0
+      $payloadSvc = $versionFixtures['2.6.10.1']
+      (& $runGate) | Should -Be 'continue setup'
+    }
+
+    It 'allows only a numerically newer gateway' {
+      (Test-WacUpdateRequired $versionFixtures['2.6.9.18'] $versionFixtures['2.6.10.1']) | Should -Be $true
+    }
+
+    It 'reports an equal gateway version as current and skips the update' {
+      $script:Language = 'Ru'
+      (Test-WacUpdateRequired $versionFixtures['3.0.0.6'] $versionFixtures['3.0.0.6']) | Should -Be $false
+      $line = [IO.File]::ReadAllLines($script:LogPath)[-1]
+      $line | Should -Match 'уже актуальна'
+      $line | Should -Match '\[phase=AlreadyCurrent\]'
+    }
+
+    It 'refuses a downgrade' {
+      Assert-FailsWith { Test-WacUpdateRequired $versionFixtures['3.0.0.6'] $versionFixtures['2.6.10.1'] } 'older'
+    }
+
+    It 'fails closed for unknown versions on either side' {
+      foreach ($invalid in 'missing','unversioned','0.0.0.0') {
+        Assert-FailsWith { Test-WacUpdateRequired $versionFixtures[$invalid] $versionFixtures['3.0.0.6'] } 'Cannot determine'
+        Assert-FailsWith { Test-WacUpdateRequired $versionFixtures['3.0.0.6'] $versionFixtures[$invalid] } 'Cannot determine'
+      }
+    }
   }
 
   Context 'Upgrade directory fixtures' {

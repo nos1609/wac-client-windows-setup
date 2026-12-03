@@ -601,9 +601,13 @@ function Get-WacTuiOperationTitle {
 function Get-WacTuiCompleteTitle {
   param(
     [Parameter(Mandatory = $true)]$Config,
-    [string]$Language = "En"
+    [string]$Language = "En",
+    [string]$FinalPhase = ""
   )
 
+  if ($Config.Action -eq "Update" -and $FinalPhase -eq "AlreadyCurrent") {
+    return Get-WacTuiPhaseLabel -Name $FinalPhase -Language $Language
+  }
   if ($Config.Action -eq "Update") { return Get-WacTuiUiText -Key "UpdateComplete" -Language $Language }
   if (Test-WacTuiUninstallAction -Config $Config) {
     return Get-WacTuiUiText -Key "UninstallCompleteTitle" -Language $Language
@@ -1797,7 +1801,7 @@ function Invoke-WacTuiApply {
   }
   [void]$completeLines.Add(("{0}: {1}" -f (Get-WacTuiUiText -Key "LogLabel" -Language $Config.Language), $plan.LogPath))
 
-  Show-WacTuiFrame -Title (Get-WacTuiCompleteTitle -Config $Config -Language $Config.Language) -Lines ([string[]]$completeLines.ToArray())
+  Show-WacTuiFrame -Title (Get-WacTuiCompleteTitle -Config $Config -Language $Config.Language -FinalPhase $renderState.LastPhaseName) -Lines ([string[]]$completeLines.ToArray())
 }
 
 function Start-WacTuiWizard {

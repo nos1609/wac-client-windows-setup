@@ -12,6 +12,7 @@
     [pscustomobject]@{ Name = "Database"; Percent = 82; LabelEn = "Initializing database"; LabelRu = "Инициализация базы данных" }
     [pscustomobject]@{ Name = "Services"; Percent = 88; LabelEn = "Registering services"; LabelRu = "Регистрация служб" }
     [pscustomobject]@{ Name = "Start"; Percent = 94; LabelEn = "Starting service"; LabelRu = "Запуск службы" }
+    [pscustomobject]@{ Name = "AlreadyCurrent"; Percent = 99; LabelEn = "WAC is already up to date"; LabelRu = "WAC уже актуальна" }
     [pscustomobject]@{ Name = "PortCheck"; Percent = 99; LabelEn = "Checking HTTPS port"; LabelRu = "Проверка HTTPS-порта" }
   ))
 }

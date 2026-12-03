@@ -166,6 +166,18 @@ $script:Text = @{
     En = "innoextract.exe not found locally and download failed. Put it next to this script or pass -InnoExtractPath."
     Ru = "Не удалось найти или загрузить innoextract.exe. Поместите его рядом со скриптом или укажите -InnoExtractPath."
   }
+  UnknownGatewayVersion = @{
+    En = "Cannot determine the WAC gateway version in {0}. Update stopped."
+    Ru = "Не удалось определить версию шлюза WAC в файле {0}. Обновление остановлено."
+  }
+  OlderGatewayVersion = @{
+    En = "The WAC package ({0}) is older than the installed gateway ({1}). Update stopped."
+    Ru = "Версия WAC в пакете ({0}) старее установленной ({1}). Обновление остановлено."
+  }
+  MissingGatewayService = @{
+    En = "Update requires the registered WindowsAdminCenter service."
+    Ru = "Для обновления требуется зарегистрированная служба WindowsAdminCenter."
+  }
   MissingUpdateMarker = @{
     En = "Update requires the existing WAC setup marker."
     Ru = "Для обновления требуется маркер установленного WAC."
@@ -230,6 +242,8 @@ function Write-UserText {
 }
 
 $script:RussianLogMessages = @{
+  'WAC is already up to date (version {0}).' = 'WAC уже актуальна (версия {0}).'
+  'Updating WAC from {0} to {1}.' = 'Обновление WAC с версии {0} до {1}.'
   'Setup failed: {0}' = 'Ошибка установки: {0}'
   'Looking for a signed local WAC installer' = 'Поиск и проверка подписи локального установщика WAC'
   'RUN: {0} {1}' = 'Команда: {0} {1}'
@@ -735,6 +749,39 @@ function Get-InstallerProductVersion {
   $version = (Get-Item -LiteralPath $Path -ErrorAction Stop).VersionInfo.ProductVersion
   if ([string]::IsNullOrWhiteSpace($version)) { return "" }
   return $version.Trim()
+}
+
+function Get-WacGatewayFileVersion {
+  param([Parameter(Mandatory = $true)][string]$Path)
+
+  # Compare the fixed numeric version of the same executable on both sides.
+  $unknown = (Get-Text 'UnknownGatewayVersion') -f $Path
+  try {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+  } catch {
+    throw ("{0} {1}" -f $unknown, $_.Exception.Message)
+  }
+  if ([string]::IsNullOrWhiteSpace($info.FileVersion)) { throw $unknown }
+  $version = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+  if ($version -eq [version]'0.0.0.0') { throw $unknown }
+  return $version
+}
+
+function Test-WacUpdateRequired {
+  param(
+    [Parameter(Mandatory = $true)][string]$InstalledGateway,
+    [Parameter(Mandatory = $true)][string]$PackageGateway
+  )
+
+  $installed = Get-WacGatewayFileVersion $InstalledGateway
+  $candidate = Get-WacGatewayFileVersion $PackageGateway
+  if ($candidate -lt $installed) { throw ((Get-Text 'OlderGatewayVersion') -f $candidate, $installed) }
+  if ($candidate -eq $installed) {
+    Write-Log 'WAC is already up to date (version {0}).' -FormatArgs @($installed) -Phase 'AlreadyCurrent'
+    return $false
+  }
+  Write-Log 'Updating WAC from {0} to {1}.' -FormatArgs @($installed, $candidate)
+  return $true
 }
 
 function Test-WacAdministrationTemplate {
@@ -1600,7 +1647,7 @@ function Get-WacMarkerValue {
 }
 
 function Assert-WacMarkerDirectories {
-  param($Marker, [switch]$ProtectedMarker)
+  param($Marker, [switch]$ProtectedMarker, [switch]$RequireGatewayService)
   $recorded = [IO.Path]::GetFullPath($Marker.installDir).TrimEnd('\')
   # A legacy marker must describe the directory from which it was read.
   if ((-not $ProtectedMarker -or $script:OriginalBoundParameters.ContainsKey('DataDir')) -and
@@ -1615,6 +1662,8 @@ function Assert-WacMarkerDirectories {
     if ($installed.PathName.Trim('"') -ne [IO.Path]::Combine($recorded, 'Service', 'WindowsAdminCenter.exe')) {
       throw 'The installation directory does not match the registered gateway service.'
     }
+  } elseif ($RequireGatewayService) {
+    throw (Get-Text 'MissingGatewayService')
   } elseif (-not $ProtectedMarker) {
     throw 'Cannot verify the legacy installation directory without the registered gateway service.'
   }
@@ -1765,9 +1814,9 @@ try {
   }
   $markerPath = Get-WacReadableMarkerPath $DataDir
   $setupMarker = Read-WacSetupMarker -Path $markerPath
-  if ($RequireSetupMarker -and -not $setupMarker) { throw (Get-Text "MissingUpdateMarker") }
+  if (($RefreshInstaller -or $RequireSetupMarker) -and -not $setupMarker) { throw (Get-Text "MissingUpdateMarker") }
   if ($setupMarker) {
-    Assert-WacMarkerDirectories -Marker $setupMarker -ProtectedMarker:($markerPath -eq (Get-WacProtectedMarkerPath))
+    Assert-WacMarkerDirectories -Marker $setupMarker -ProtectedMarker:($markerPath -eq (Get-WacProtectedMarkerPath)) -RequireGatewayService:$RefreshInstaller
   }
   if ($RenewCertificate) {
     if (-not $setupMarker) { throw 'Certificate recovery requires an existing WAC wrapper marker.' }
@@ -1799,9 +1848,6 @@ try {
 
   if ($RefreshInstaller) {
     if ($InstallerPath -or $SkipExtraction) { throw '-RefreshInstaller requires a fresh online installer and extraction.' }
-    if (-not $setupMarker -and (Get-Service -Name $script:ServiceName -ErrorAction SilentlyContinue)) {
-      throw 'Cannot upgrade a running installation without its wrapper marker. Check -DataDir.'
-    }
     $freshDir = Join-Path (Get-InstallerDownloadDirectory) ([guid]::NewGuid().ToString('N'))
     $InstallerPath = Save-WacInstallerFromAkaMs -DownloadDir $freshDir
     if (-not $InstallerPath) { throw (Get-Text "FreshDownloadFailed") }
@@ -1864,6 +1910,10 @@ try {
   $accountExe = Join-Path $payloadApp 'Service\WindowsAdminCenterAccountManagement.exe'
   if (-not (Test-Path -LiteralPath $accountExe -PathType Leaf)) { throw "Missing Administration Mode service: $accountExe" }
   $adminTemplate = Resolve-WacAdministrationTemplate -PayloadApp $payloadApp
+  if ($RefreshInstaller) {
+    $installedGateway = Join-Path $InstallDir 'Service\WindowsAdminCenter.exe'
+    if (-not (Test-WacUpdateRequired -InstalledGateway $installedGateway -PackageGateway $payloadSvc)) { return }
+  }
   # Validate an operator-supplied certificate before touching the running installation.
   if ($CertificateThumbprint) {
     Assert-SuppliedCertificateUsableForWac -Certificate (Get-Item -LiteralPath "Cert:\LocalMachine\My\$CertificateThumbprint")
