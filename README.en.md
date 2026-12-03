@@ -96,7 +96,7 @@ When the wizard runs on ARM64, the first action screen shows a separate red warn
 
 If WAC was already installed by this package, the wizard reads the protected marker at `%ProgramFiles%\WacClientCertificateMaintenance\wac-setup.json` and offers **Update Windows Admin Center (keep data)** first. Normal uninstall removes services, the scheduled task, HTTP.SYS binding, firewall rules, and program files, while keeping WAC data. Full uninstall also removes the WAC data directory and is highlighted as a risky action. During upgrade or certificate recovery, setup checks the legacy installation path against the registered service and moves the marker out of the data directory.
 
-To upgrade an existing installation to Administration Mode, open PowerShell as administrator in the wrapper directory.
+To update from the command line, open PowerShell as an administrator in the wrapper directory.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\wac-setup-engine.ps1 -RefreshInstaller
