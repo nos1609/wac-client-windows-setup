@@ -12,33 +12,62 @@
     (Get-WacTuiActionItems $managed).Count | Should -Be 5
   }
 
-  It 'updates using saved settings and a fresh installer even after editing the custom plan' {
-    $config = New-WacTuiConfig
-    $config.Action = 'Update'
-    $config.InstallerPath = 'cached.exe'
-    $config.SkipExtraction = $true
-    $config.Port = 1234
-    $arguments = ConvertTo-WacSetupEngineArguments $config
-    foreach ($flag in '-RefreshInstaller', '-KeepExistingData', '-RequireSetupMarker', '-DataDir', '-Language') {
-      $arguments -contains $flag | Should -Be $true
+  Context 'Update selection in the wizard' {
+    It 'updates using saved settings and a fresh installer even after editing the custom plan' {
+      $script:savedConfig = New-WacTuiConfig
+      $script:savedConfig.Port = 7443
+      $script:choices = [System.Collections.Generic.Queue[string]]::new()
+      $script:choices.Enqueue('Custom')
+      $script:choices.Enqueue('Update')
+      Mock Get-WacTuiInstallState {
+        [pscustomobject]@{ IsInstalledByThisSetup = $true; MarkerStatus = 'Valid'; Config = $script:savedConfig }
+      }
+      Mock Get-WacTuiCurrentPlatformRisk { [pscustomobject]@{ Code = 'WinClientX64' } }
+      Mock Set-WacTuiWizardWindowSize {}
+      Mock Show-WacTuiFrame {}
+      Mock Read-WacTuiWelcomeAction { 'Next' }
+      Mock Show-WacTuiLicenseScreen { 'Next' }
+      Mock Read-WacTuiModeChoice { $script:choices.Dequeue() }
+      Mock Edit-WacTuiCustomConfig {
+        $Config.InstallerPath = 'cached.exe'
+        $Config.SkipExtraction = $true
+        $Config.Port = 1234
+        'Back'
+      }
+      Mock Read-WacTuiReadyAction { 'Install' }
+      Mock Invoke-WacTuiApply {}
+
+      $config = Start-WacTuiWizard
+      $config.Action | Should -Be 'Update'
+      $config.InstallMode | Should -Be 'Update'
+      $config.Port | Should -Be 7443
+      $config.SkipExtraction | Should -Be $false
+      $config.InstallerPath | Should -Be ''
+      $arguments = ConvertTo-WacSetupEngineArguments $config
+      foreach ($flag in '-RefreshInstaller', '-KeepExistingData', '-RequireSetupMarker', '-DataDir', '-Language') {
+        $arguments -contains $flag | Should -Be $true
+      }
+      foreach ($flag in '-InstallerPath', '-SkipExtraction', '-Port', '-PurgeData', '-GenerateCertificate') {
+        $arguments -contains $flag | Should -Be $false
+      }
+      (Get-WacTuiPrimaryActionText $config 'Ru') | Should -Be 'Обновить'
     }
-    foreach ($flag in '-InstallerPath', '-SkipExtraction', '-Port', '-PurgeData', '-GenerateCertificate') {
-      $arguments -contains $flag | Should -Be $false
-    }
-    (Get-WacTuiPrimaryActionText $config 'Ru') | Should -Be 'Обновить'
   }
 
-  It 'writes localized UTF-8 logs and reads progress independently of display language' {
-    $engine = Join-Path $root 'wac-setup-engine.ps1'
-    foreach ($lang in 'Ru', 'En') {
-      $log = Join-Path $TestDrive "$lang.log"
-      . $engine -WhatIf -Language $lang -LogPath $log
-      Write-Log 'TCP port {0} is listening' -FormatArgs @(7443) -Phase 'PortCheck'
-      $line = (Get-WacTuiInstallLogLines $log)[0]
-      $expected = if ($lang -eq 'Ru') { 'TCP-порт 7443 принимает подключения' } else { 'TCP port 7443 is listening' }
-      (Convert-WacTuiInstallLogLine -Line $line -Language $lang) | Should -Be $expected
-      (Get-WacTuiProgressFromLogLines @($line)).Percent | Should -Be 99
-    }
+  It 'writes the <Locale> phase to its own UTF-8 log' -TestCases @(
+    @{ Locale = 'Ru'; Expected = 'TCP-порт 7443 принимает подключения' }
+    @{ Locale = 'En'; Expected = 'TCP port 7443 is listening' }
+  ) {
+    param([string]$Locale, [string]$Expected)
+    $log = Join-Path $TestDrive "$Locale.log"
+    (Test-Path -LiteralPath $log) | Should -Be $false
+    . (Join-Path $root 'wac-setup-engine.ps1') -WhatIf -Language $Locale -LogPath $log
+    Write-Log 'TCP port {0} is listening' -FormatArgs @(7443) -Phase 'PortCheck'
+    (Test-Path -LiteralPath $log -PathType Leaf) | Should -Be $true
+    $lines = Get-WacTuiInstallLogLines $log
+    $lines.Count | Should -Be 1
+    (Convert-WacTuiInstallLogLine -Line $lines[0] -Language $Locale) | Should -Be $Expected
+    (Get-WacTuiProgressFromLogLines $lines).Percent | Should -Be 99
   }
 
   It 'waits for the installer and reports its exit code <Code>' -TestCases @(

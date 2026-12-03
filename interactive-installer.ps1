@@ -1857,6 +1857,7 @@ function Start-WacTuiWizard {
         $config.Language = $resolvedLanguage
         $config.AcceptedTerms = $true
         $config.Action = "Update"
+        $config.InstallMode = "Update"
         if ($platformRisk.Code -eq "Arm64Experimental") { $config.SkipArchitectureCheck = $true }
         break
       }
