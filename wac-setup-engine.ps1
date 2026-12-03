@@ -242,6 +242,7 @@ function Write-UserText {
 }
 
 $script:RussianLogMessages = @{
+  'Could not remove temporary update directory {0}: {1}' = 'Не удалось удалить временный каталог обновления {0}: {1}'
   'WAC is already up to date (version {0}).' = 'WAC уже актуальна (версия {0}).'
   'Updating WAC from {0} to {1}.' = 'Обновление WAC с версии {0} до {1}.'
   'Setup failed: {0}' = 'Ошибка установки: {0}'
@@ -1801,6 +1802,7 @@ function Invoke-WacUninstall {
 
 . (Join-Path $PSScriptRoot 'wac-certificate.ps1')
 
+$freshDir = $null
 $setupLock = $null
 try {
   Assert-Admin
@@ -1848,7 +1850,9 @@ try {
 
   if ($RefreshInstaller) {
     if ($InstallerPath -or $SkipExtraction) { throw '-RefreshInstaller requires a fresh online installer and extraction.' }
-    $freshDir = Join-Path (Get-InstallerDownloadDirectory) ([guid]::NewGuid().ToString('N'))
+    # Stage under the access-controlled directory checked by Enter-WacMaintenanceLock.
+    $stagePath = Join-Path (Get-WacMaintenanceDirectory) ('update-' + [guid]::NewGuid().ToString('N'))
+    $freshDir = (New-Item -ItemType Directory -Path $stagePath -ErrorAction Stop).FullName
     $InstallerPath = Save-WacInstallerFromAkaMs -DownloadDir $freshDir
     if (-not $InstallerPath) { throw (Get-Text "FreshDownloadFailed") }
     if (-not $ExtractOut) { $ExtractOut = Join-Path $freshDir 'payload' }
@@ -1993,7 +1997,16 @@ try {
   Write-UserText "FailedLog" @($script:LogPath)
   exit 1
 } finally {
-  if ($setupLock) { $setupLock.Dispose() }
+  try {
+    if ($freshDir -and [IO.Directory]::Exists($freshDir)) {
+      Assert-WacLocalPath $freshDir
+      [IO.Directory]::Delete($freshDir, $true)
+    }
+  } catch {
+    Write-Log 'Could not remove temporary update directory {0}: {1}' 'WARN' -FormatArgs @($freshDir, $_.Exception.Message)
+  } finally {
+    if ($setupLock) { $setupLock.Dispose() }
+  }
 }
 
 

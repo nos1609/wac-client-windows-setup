@@ -379,6 +379,22 @@
       (& $runGate) | Should -Be 'continue setup'
     }
 
+    It 'cleans only its staging directory on early return and releases the lock' {
+      $setupLock = [IO.MemoryStream]::new()
+      $freshDir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'owned-stage')).FullName
+      $ExtractOut = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'caller-payload')).FullName
+      [IO.File]::WriteAllText((Join-Path $freshDir 'installer.exe'), 'fixture')
+      $keep = Join-Path $ExtractOut 'keep.txt'
+      [IO.File]::WriteAllText($keep, 'keep')
+      Mock Assert-WacLocalPath {} -ParameterFilter { $Path -eq $freshDir }
+
+      $cleanup = $ast.EndBlock.Statements[-1].Finally.Extent.Text
+      & ([scriptblock]::Create('try { return } finally ' + $cleanup))
+      [IO.Directory]::Exists($freshDir) | Should -Be $false
+      [IO.File]::ReadAllText($keep) | Should -Be 'keep'
+      $setupLock.CanRead | Should -Be $false
+    }
+
     It 'allows only a numerically newer gateway' {
       (Test-WacUpdateRequired $versionFixtures['2.6.9.18'] $versionFixtures['2.6.10.1']) | Should -Be $true
     }
