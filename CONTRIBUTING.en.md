@@ -8,6 +8,8 @@ Do not add Microsoft Windows Admin Center binaries, extracted payloads, `innoext
 
 Before publishing a release, run from the repository root:
 
+The build requires Python 3.8 or later on PATH.
+
 ```powershell
 .\scripts\test-release.ps1
 .\scripts\build-dist.ps1
@@ -23,6 +25,22 @@ Required release checks:
 - PowerShell files parse under Windows PowerShell.
 - PSScriptAnalyzer reports no `Error` severity diagnostics when the module is available.
 - The release zip is generated under `dist\wac-client-windows-setup.zip` with a matching `.sha256` file.
+
+## Compare independent builds
+
+Download the ZIP and its `.sha256` file from two independent builds of the same commit.
+Put each pair in a separate directory. If the package files change, record the new SHA-256:
+
+```sh
+python3 scripts/check-release-pair.py build-a build-b --record
+```
+
+If you start Python 3 with `python`, use `python` in place of `python3`.
+Include `scripts/release-package.sha256` in the release commit. To check that commit,
+repeat the command without `--record`. The publication build checks the recorded SHA-256.
+
+The packager uses CRLF for Windows text, fixed ZIP attributes and timestamps, and stored
+entries. The output is independent of the system compressor.
 
 ## Versioning
 

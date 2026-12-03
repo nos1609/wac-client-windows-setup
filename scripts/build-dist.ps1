@@ -1,13 +1,31 @@
 [CmdletBinding()]
 param(
   [string]$OutputRoot = "",
-  [string]$PackageName = "wac-client-windows-setup"
+  [string]$PackageName = "wac-client-windows-setup",
+  [switch]$VerifyReleaseChecksum = ($env:WAC_VERIFY_RELEASE_CHECKSUM -eq "true")
 )
 
 $ErrorActionPreference = "Stop"
 
 function Resolve-RepoRoot {
   return (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+}
+
+function Find-BuildPython {
+  $probeArgs = @("-I", "-c", "import sys; print(sys.version_info.major, sys.version_info.minor)")
+  foreach ($name in @("python3", "python")) {
+    foreach ($candidate in (Get-Command -Name $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
+      try {
+        $version = & $candidate.Source @probeArgs 2>$null
+        if ($LASTEXITCODE -eq 0 -and "$version" -match '^3 ([0-9]+)$' -and [int]$Matches[1] -ge 8) {
+          return $candidate.Source
+        }
+      } catch {
+        Write-Verbose "Could not run Python version check for $($candidate.Source)."
+      }
+    }
+  }
+  throw "Python 3.8 or later is required to build the release ZIP. Checked python3 and python on PATH."
 }
 
 function Copy-PackageItem {
@@ -40,10 +58,12 @@ function Assert-NoForbiddenReleaseFiles {
   }
 }
 
+$python = Find-BuildPython
 $repoRoot = Resolve-RepoRoot
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
   $OutputRoot = Join-Path $repoRoot "dist"
 }
+$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 
 $packageRoot = Join-Path $OutputRoot $PackageName
 $zipPath = Join-Path $OutputRoot "$PackageName.zip"
@@ -79,9 +99,18 @@ foreach ($item in @(
 
 Assert-NoForbiddenReleaseFiles -Path $packageRoot
 
-Compress-Archive -Path (Join-Path $packageRoot "*") -DestinationPath $zipPath -Force
+$archiveArgs = @((Join-Path $PSScriptRoot "write-release-zip.py"), $packageRoot, $zipPath)
+& $python @archiveArgs
+if ($LASTEXITCODE -ne 0) { throw "Release ZIP creation failed." }
 $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath
-Set-Content -LiteralPath $hashPath -Encoding ASCII -Value ("{0}  {1}" -f $hash.Hash, (Split-Path -Leaf $zipPath))
+if ($VerifyReleaseChecksum) {
+  $expected = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "release-package.sha256") -Raw).Trim()
+  if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or $hash.Hash -ne $expected) {
+    throw "Release ZIP differs from the reviewed SHA256: $($hash.Hash)"
+  }
+}
+$checksumLine = "{0}  {1}`r`n" -f $hash.Hash, (Split-Path -Leaf $zipPath)
+[IO.File]::WriteAllText($hashPath, $checksumLine, [Text.UTF8Encoding]::new($false))
 
 Write-Host ("Package: {0}" -f $packageRoot)
 Write-Host ("Zip:     {0}" -f $zipPath)

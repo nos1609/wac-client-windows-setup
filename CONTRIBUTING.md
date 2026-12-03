@@ -8,6 +8,8 @@ English version: [CONTRIBUTING.en.md](CONTRIBUTING.en.md)
 
 Перед публикацией релиза запустите из корня репозитория:
 
+Для сборки нужен Python 3.8 или новее в PATH.
+
 ```powershell
 .\scripts\test-release.ps1
 .\scripts\build-dist.ps1
@@ -23,6 +25,22 @@ English version: [CONTRIBUTING.en.md](CONTRIBUTING.en.md)
 - PowerShell-файлы разбираются Windows PowerShell без синтаксических ошибок.
 - PSScriptAnalyzer не сообщает диагностик уровня `Error`, если модуль установлен.
 - Архив релиза собирается в `dist\wac-client-windows-setup.zip`, рядом создается файл `.sha256`.
+
+## Сверка независимых сборок
+
+Скачайте ZIP и его файл `.sha256` из двух независимых сборок одного коммита.
+Поместите каждую пару в отдельный каталог. Если изменились файлы пакета, запишите новый SHA-256:
+
+```sh
+python3 scripts/check-release-pair.py build-a build-b --record
+```
+
+Если Python 3 запускается командой `python`, замените `python3` на `python`.
+Включите `scripts/release-package.sha256` в релизный коммит. Для проверки этого коммита
+повторите команду без `--record`. Сборка для публикации проверяет записанный SHA-256.
+
+Упаковщик сохраняет Windows-текст с CRLF, использует постоянные атрибуты и дату ZIP
+и записывает данные без сжатия. Поэтому версия системного компрессора не влияет на результат.
 
 ## Версионирование
 
