@@ -19,6 +19,14 @@ Describe 'Release ZIP packaging' {
       $archive = Join-Path $output 'wac-client-windows-setup.zip'
       $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
       [IO.File]::ReadAllText("$archive.sha256") | Should -Be "$hash  wac-client-windows-setup.zip`r`n"
+
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+      try {
+        $entries = $zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }
+        ($entries -match '(^|/)WindowsAdminCenter[^/]*\.(exe|msi)$') | Should -BeNullOrEmpty
+        ($entries -match '(^|/)payload(?:-[^/]+)?/') | Should -BeNullOrEmpty
+      } finally { $zip.Dispose() }
     } finally {
       $env:PATH = $previousPath
     }
