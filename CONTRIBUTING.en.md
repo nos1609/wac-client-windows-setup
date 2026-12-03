@@ -29,9 +29,14 @@ Required release checks:
 ## Compare independent builds
 
 Download the ZIP and its `.sha256` file from two independent builds of the same commit.
-Put each pair in a separate directory. When the package files or their contents change,
-run `python scripts/check-release-pair.py build-a build-b --record` and include
-`scripts/release-package.sha256` in the release commit. To check the final commit,
+Put each pair in a separate directory. If the package files change, record the new SHA-256:
+
+```sh
+python3 scripts/check-release-pair.py build-a build-b --record
+```
+
+If you start Python 3 with `python`, use `python` in place of `python3`.
+Include `scripts/release-package.sha256` in the release commit. To check that commit,
 repeat the command without `--record`. The publication build checks the recorded SHA-256.
 
 The packager uses CRLF for Windows text, fixed ZIP attributes and timestamps, and stored
