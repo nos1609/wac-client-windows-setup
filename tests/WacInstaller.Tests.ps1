@@ -108,15 +108,48 @@
       ($output -join ' ') | Should -Match 'Не удалось запустить установку'
     }
 
-    It 'waits for the elevated child and returns its exit code' {
+    It 'passes a single effective log path to the elevated child (<kind>)' -TestCases @(
+      @{kind='default'}, @{kind='explicit'}, @{kind='relative'}
+    ) {
+      param($kind)
+      $engine = Join-Path $root 'wac-setup-engine.ps1'
+      if ($kind -eq 'default') {
+        if (-not (Get-PSDrive -Name C -ErrorAction SilentlyContinue)) {
+          $null = New-PSDrive -Name C -PSProvider FileSystem -Root $TestDrive
+        }
+        . $engine -WhatIf -Language Ru
+        $expected = $script:LogPath
+      } else {
+        $path = if ($kind -eq 'relative') { './child log.txt' } else { Join-Path $TestDrive 'chosen log.txt' }
+        $expected = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+        . $engine -WhatIf -Language Ru -LogPath $path
+      }
+      $arguments = Get-ElevationArgumentString
+      [regex]::Matches($arguments, '(?i)(?:^| )-LogPath ').Count | Should -Be 1
+      $arguments | Should -Match ([regex]::Escape(('-LogPath ' + (Join-CommandArgument $expected))))
+    }
+
+    It 'reports the log in the caller and preserves the elevated child exit code <Code>' -TestCases @(
+      @{Code=0}, @{Code=23}
+    ) {
+      param($Code)
+      $script:elevatedExit = $Code
       Mock Start-WacElevatedProcess {
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = (Get-Process -Id $PID).Path
-        $start.Arguments = '-NoProfile -Command "Start-Sleep -Milliseconds 300; exit 23"'
+        $start.Arguments = '-NoProfile -Command "Start-Sleep -Milliseconds 300; exit {0}"' -f $script:elevatedExit
         $start.UseShellExecute = $false
         [Diagnostics.Process]::Start($start)
       }
-      (Invoke-SelfElevated) | Should -Be 23
+      $result = @(Invoke-SelfElevated 3>&1)
+      $result[-1] | Should -Be $Code
+      $warnings = @($result | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+      if ($Code -eq 0) {
+        $warnings.Count | Should -Be 0
+      } else {
+        $warnings.Count | Should -Be 1
+        $warnings[0].Message | Should -Be ((Get-Text 'FailedLog') -f $log)
+      }
     }
   }
 

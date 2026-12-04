@@ -92,7 +92,7 @@ if ([string]::IsNullOrWhiteSpace($LogPath)) {
   $script:DiagDir = "C:\WAC-Diag"
   $script:LogPath = Join-Path $script:DiagDir ("wac-setup-install-{0}.log" -f $script:Stamp)
 } else {
-  $script:LogPath = $LogPath
+  $script:LogPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
   $script:DiagDir = Split-Path -Parent $script:LogPath
 }
 $script:Language = if ($Language -eq "Auto") {
@@ -373,13 +373,13 @@ function Join-CommandArgument {
 function Get-ElevationArgumentString {
   $items = New-Object System.Collections.Generic.List[string]
   $baseArgs = @("-NoLogo", "-NoProfile")
-  $baseArgs += @("-ExecutionPolicy", "Bypass", "-File", $PSCommandPath)
+  $baseArgs += @("-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-LogPath", $script:LogPath)
   foreach ($item in $baseArgs) {
     [void]$items.Add((Join-CommandArgument $item))
   }
 
   foreach ($key in $script:OriginalBoundParameters.Keys) {
-    if ($key -eq "WhatIf") { continue }
+    if ($key -in "WhatIf", "LogPath") { continue }
     $value = $script:OriginalBoundParameters[$key]
     if ($value -is [System.Management.Automation.SwitchParameter]) {
       if ($value.IsPresent) { [void]$items.Add("-$key") }
@@ -423,6 +423,7 @@ function Invoke-SelfElevated {
   }
   try {
     $child.WaitForExit()
+    if ($child.ExitCode -ne 0) { Write-Warning ((Get-Text "FailedLog") -f $script:LogPath) }
     return $child.ExitCode
   } finally { $child.Dispose() }
 }
