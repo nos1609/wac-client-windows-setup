@@ -409,10 +409,11 @@ Describe "wac-setup-engine.ps1" {
     $errors.Count | Should Be 0
   }
 
-  It "waits for the elevated engine and forwards its exit code" {
+  It "requests shell elevation and exits the unelevated engine with its result" {
     $text = Get-Content -LiteralPath (Join-Path $RepoRoot "wac-setup-engine.ps1") -Raw
-    $text | Should Match '-Verb RunAs -PassThru -Wait'
-    $text.Contains('exit $child.ExitCode') | Should Be $true
+    $text.Contains('$startInfo.UseShellExecute = $true') | Should Be $true
+    $text.Contains('$startInfo.Verb = "runas"') | Should Be $true
+    $text.Contains('if (-not (Test-Admin)) { exit (Invoke-SelfElevated) }') | Should Be $true
   }
 
   It "recognizes localized certutil private-key container names" {

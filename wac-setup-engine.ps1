@@ -142,6 +142,14 @@ $script:Text = @{
     En = "innoextract failed to start: a required DLL is missing. Check tools\libbz2-1.dll."
     Ru = ConvertFrom-CodePoint 0x0069 0x006E 0x006E 0x006F 0x0065 0x0078 0x0074 0x0072 0x0061 0x0063 0x0074 0x0020 0x043D 0x0435 0x0020 0x0437 0x0430 0x043F 0x0443 0x0441 0x0442 0x0438 0x043B 0x0441 0x044F 0x003A 0x0020 0x043D 0x0435 0x0020 0x043D 0x0430 0x0439 0x0434 0x0435 0x043D 0x0430 0x0020 0x043D 0x0443 0x0436 0x043D 0x0430 0x044F 0x0020 0x0044 0x004C 0x004C 0x002E 0x0020 0x041F 0x0440 0x043E 0x0432 0x0435 0x0440 0x044C 0x0442 0x0435 0x0020 0x0074 0x006F 0x006F 0x006C 0x0073 0x005C 0x006C 0x0069 0x0062 0x0062 0x007A 0x0032 0x002D 0x0031 0x002E 0x0064 0x006C 0x006C 0x002E
   }
+  ElevationCancelled = @{
+    En = "Administrator approval was cancelled."
+    Ru = "Запрос прав администратора отменён."
+  }
+  ElevationFailed = @{
+    En = "Could not start setup with administrator rights: {0}"
+    Ru = "Не удалось запустить установку с правами администратора: {0}"
+  }
   RequestingAdmin = @{
     En = "Requesting administrator privileges. UAC will open an elevated PowerShell window."
     Ru = ConvertFrom-CodePoint 0x0417 0x0430 0x043F 0x0440 0x0430 0x0448 0x0438 0x0432 0x0430 0x044E 0x0020 0x043F 0x0440 0x0430 0x0432 0x0430 0x0020 0x0430 0x0434 0x043C 0x0438 0x043D 0x0438 0x0441 0x0442 0x0440 0x0430 0x0442 0x043E 0x0440 0x0430 0x002E 0x0020 0x0055 0x0041 0x0043 0x0020 0x043E 0x0442 0x043A 0x0440 0x043E 0x0435 0x0442 0x0020 0x043F 0x043E 0x0432 0x044B 0x0448 0x0435 0x043D 0x043D 0x043E 0x0435 0x0020 0x043E 0x043A 0x043D 0x043E 0x0020 0x0050 0x006F 0x0077 0x0065 0x0072 0x0053 0x0068 0x0065 0x006C 0x006C 0x002E
@@ -385,15 +393,38 @@ function Get-ElevationArgumentString {
   return ($items -join " ")
 }
 
-function Invoke-SelfElevated {
-  if (Test-Admin) { return }
-
-  Write-Host (Get-Text "RequestingAdmin")
+function Start-WacElevatedProcess {
   $hostExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
-  $hostPath = Join-Path $PSHOME $hostExe
+  $startInfo = [Diagnostics.ProcessStartInfo]::new()
+  $startInfo.FileName = Join-Path $PSHOME $hostExe
+  $startInfo.Arguments = Get-ElevationArgumentString
+  $startInfo.UseShellExecute = $true
+  $startInfo.Verb = "runas"
+  return [Diagnostics.Process]::Start($startInfo)
+}
 
-  $child = Start-Process -FilePath $hostPath -ArgumentList (Get-ElevationArgumentString) -Verb RunAs -PassThru -Wait
-  try { exit $child.ExitCode } finally { $child.Dispose() }
+function Invoke-SelfElevated {
+  Write-Host (Get-Text "RequestingAdmin")
+  try {
+    $child = Start-WacElevatedProcess
+  } catch {
+    $reason = $_.Exception.GetBaseException()
+    $cancelled = $reason -is [ComponentModel.Win32Exception] -and $reason.NativeErrorCode -eq 1223
+    $message = if ($cancelled) { Get-Text "ElevationCancelled" } else { (Get-Text "ElevationFailed") -f $reason.Message }
+    Write-Warning $message
+    try {
+      if ($script:DiagDir) { [void][IO.Directory]::CreateDirectory($script:DiagDir) }
+      Add-LogContent -Value ("[{0}] [ERROR] {1}" -f (Get-Date -Format "HH:mm:ss"), $message)
+    } catch {
+      Write-Warning $_.Exception.Message
+    }
+    if ($cancelled) { return 1223 }
+    return 1
+  }
+  try {
+    $child.WaitForExit()
+    return $child.ExitCode
+  } finally { $child.Dispose() }
 }
 
 if (($GenerateCertificate -and $CertificateThumbprint) -or (($RenewCertificate -or $ScheduledRenewal) -and ($Uninstall -or $GenerateCertificate -or $CertificateThumbprint -or $RefreshInstaller))) {
@@ -403,7 +434,7 @@ if ($WhatIfPreference) {
   Write-Host 'Preview only. No WAC installation or maintenance operations will run.'
   return
 }
-Invoke-SelfElevated
+if (-not (Test-Admin)) { exit (Invoke-SelfElevated) }
 New-Item -ItemType Directory -Path $script:DiagDir -Force | Out-Null
 
 function Assert-Admin {

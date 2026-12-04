@@ -70,6 +70,39 @@
     (Get-WacTuiProgressFromLogLines $lines).Percent | Should -Be 99
   }
 
+  Context 'Direct engine elevation' {
+    BeforeEach {
+      $log = Join-Path $TestDrive 'diagnostics/elevation.log'
+      . (Join-Path $root 'wac-setup-engine.ps1') -WhatIf -Language Ru -LogPath $log
+    }
+
+    It 'reports UAC cancellation before installation and returns 1223' {
+      Mock Start-WacElevatedProcess { throw [ComponentModel.Win32Exception]::new(1223) }
+      (Invoke-SelfElevated) | Should -Be 1223
+      (Get-Content -LiteralPath $log -Raw -Encoding UTF8) | Should -Match 'Запрос прав администратора отменён'
+    }
+
+    It 'preserves other launch errors when the log directory is unavailable' {
+      $script:DiagDir = Join-Path $TestDrive 'occupied'
+      [IO.File]::WriteAllText($script:DiagDir, 'fixture')
+      Mock Start-WacElevatedProcess { throw [ComponentModel.Win32Exception]::new(2) }
+      $output = @(Invoke-SelfElevated 3>&1)
+      $output[-1] | Should -Be 1
+      ($output -join ' ') | Should -Match 'Не удалось запустить установку'
+    }
+
+    It 'waits for the elevated child and returns its exit code' {
+      Mock Start-WacElevatedProcess {
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = (Get-Process -Id $PID).Path
+        $start.Arguments = '-NoProfile -Command "Start-Sleep -Milliseconds 300; exit 23"'
+        $start.UseShellExecute = $false
+        [Diagnostics.Process]::Start($start)
+      }
+      (Invoke-SelfElevated) | Should -Be 23
+    }
+  }
+
   It 'shows that WAC is already current on the final update screen' {
     $plan = [pscustomobject]@{ LogPath = (Join-Path $TestDrive 'current.log'); UsesRunAs = $false }
     $config = New-WacTuiConfig
