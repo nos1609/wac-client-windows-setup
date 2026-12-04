@@ -37,6 +37,7 @@ function ConvertFrom-WacSetupMarker {
   param([Parameter(Mandatory = $true)]$Marker)
 
   $config = New-WacTuiConfig
+  $config.KeepExistingData = [bool]$Marker.keepExistingData
   if ($Marker.installDir) { $config.InstallDir = [string]$Marker.installDir }
   if ($Marker.dataDir) { $config.DataDir = [string]$Marker.dataDir }
   if ($Marker.port) { $config.Port = [int]$Marker.port }

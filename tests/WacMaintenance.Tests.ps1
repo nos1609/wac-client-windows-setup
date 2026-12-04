@@ -390,7 +390,7 @@
           $_.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-WacUpdateRequired' }, $false)
       })
       $gate.Count | Should -Be 1
-      foreach ($command in 'Move-WacLegacyMarker','Stop-And-DeleteService','Install-WacPayload') {
+      foreach ($command in 'Save-WacRecoveryMarker','Stop-And-DeleteService','Install-WacPayload') {
         $mutation = $mainBody.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $command }, $false)
         ($gate[0].Extent.EndOffset -lt $mutation.Extent.StartOffset) | Should -Be $true
       }
@@ -509,6 +509,55 @@
       (Test-Path -LiteralPath $connection) | Should -Be ($existing -and $preserve)
       (Test-Path -LiteralPath (Join-Path $DataDir 'seed.txt')) | Should -Be (-not $preserve)
       [IO.File]::ReadAllText((Join-Path $DataDir 'UX/index.html')) | Should -Be 'updated'
+    }
+
+    It 'keeps the database on repair after an update stops during service cleanup' {
+      $InstallDir = Join-Path $TestDrive 'program'
+      $DataDir = Join-Path $TestDrive 'data'
+      $database = New-Item -ItemType Directory -Path (Join-Path $DataDir 'Database') -Force
+      $connection = Join-Path $database.FullName 'connection.txt'
+      [IO.File]::WriteAllText($connection, 'saved connection')
+      $markerPath = Join-Path $TestDrive 'protected-marker.json'
+      $marker = [pscustomobject]@{
+        installedBy = 'wac-client-windows-setup'; installDir = $InstallDir; dataDir = $DataDir; keepExistingData = $false
+      }
+      Write-WacJsonAtomic $markerPath $marker
+      Mock Get-WacProtectedMarkerPath { $markerPath }
+      Mock Assert-WacLocalPath {}
+      Mock Grant-WacMarkerReadAccess {}
+      Mock Assert-WacInstallLayout {}
+      Mock Stop-And-DeleteService { throw 'simulated interruption' }
+      Mock Write-Log {}
+
+      # Run the actual cleanup up to the first service operation, then start a separate repair.
+      $stop = $ast.EndBlock.Statements[-1].Body.Find({
+        param($node)
+        $node -is [Management.Automation.Language.PipelineAst] -and
+          $node.Extent.Text -eq 'Stop-And-DeleteService $script:ServiceName'
+      }, $true)
+      $stop | Should -Not -BeNullOrEmpty
+      $statements = $stop.Parent.Statements | Where-Object { $_.Extent.EndOffset -le $stop.Extent.EndOffset } |
+        ForEach-Object { $_.Extent.Text }
+      $script:ServiceName = "WindowsAdminCenter"
+      $setupMarker = $marker
+      $RefreshInstaller = $true
+      Assert-FailsWith ([scriptblock]::Create($statements -join [Environment]::NewLine)) 'simulated interruption'
+      $saved = Read-WacSetupMarker -Path $markerPath
+      $saved.keepExistingData | Should -Be $true
+      (ConvertFrom-WacSetupMarker $saved).KeepExistingData | Should -Be $true
+
+      $RefreshInstaller = $false
+      $script:KeepExistingData = $false
+      $script:OriginalBoundParameters = @{}
+      Apply-WacSetupMarkerDefaults $saved
+      $script:KeepExistingData | Should -Be $true
+      Mock Set-WacDirectorySecurity {}
+      Mock Assert-WacCodeAccess {}
+      $app = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'payload/Service') -Force
+      $template = Join-Path $app.FullName 'settings.json'
+      [IO.File]::WriteAllText($template, '{}')
+      Install-WacPayload -PayloadApp $app.Parent.FullName -PayloadData (Join-Path $TestDrive 'defaults') -AdminTemplate $template -SetupMarker $saved
+      [IO.File]::ReadAllText($connection) | Should -Be 'saved connection'
     }
 
     It 'rebuilds legacy code trees while preserving the database on upgrade' {

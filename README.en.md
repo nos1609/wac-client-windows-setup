@@ -96,6 +96,8 @@ When the wizard runs on ARM64, the first action screen shows a separate red warn
 
 If WAC was already installed by this package, the wizard reads the protected marker at `%ProgramFiles%\WacClientCertificateMaintenance\wac-setup.json` and offers **Update Windows Admin Center (keep data)** first. Normal uninstall removes services, the scheduled task, HTTP.SYS binding, firewall rules, and program files, while keeping WAC data. Full uninstall also removes the WAC data directory and is highlighted as a risky action. During upgrade or certificate recovery, setup checks the legacy installation path against the registered service and moves the marker out of the data directory.
 
+If an update stops after service shutdown, open the wizard and select **Reinstall / repair**. For an installation with a setup marker, the wizard keeps the database and connections. To repair from PowerShell, run `wac-setup-engine.ps1` with `-KeepExistingData`. Use `-InstallerPath` to select the same signed WAC installer used for the update.
+
 To update from the command line, open PowerShell as an administrator in the wrapper directory.
 
 ```powershell

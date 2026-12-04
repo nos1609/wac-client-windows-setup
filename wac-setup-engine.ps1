@@ -183,8 +183,8 @@ $script:Text = @{
     Ru = "Версия WAC в пакете ({0}) старее установленной ({1}). Обновление остановлено."
   }
   MissingGatewayService = @{
-    En = "Update requires the registered WindowsAdminCenter service."
-    Ru = "Для обновления требуется зарегистрированная служба WindowsAdminCenter."
+    En = "Update requires the registered WindowsAdminCenter service. After an interrupted update, choose Reinstall / repair in the wizard or run the setup engine with -KeepExistingData."
+    Ru = "Для обновления требуется зарегистрированная служба WindowsAdminCenter. После прерванного обновления выберите в мастере «Переустановить / восстановить» или запустите движок с параметром -KeepExistingData."
   }
   MissingUpdateMarker = @{
     En = "Update requires the existing WAC setup marker."
@@ -1803,7 +1803,7 @@ function Remove-WacFirewallRules {
 function Invoke-WacUninstall {
   Write-Log "Uninstalling Windows Admin Center" "STEP"
   Assert-WacInstallLayout
-  Move-WacLegacyMarker -Marker $setupMarker
+  Save-WacRecoveryMarker -Marker $setupMarker
   Remove-WacRenewalTask
   Stop-And-DeleteService $script:ServiceName
   Stop-And-DeleteService $script:AccountServiceName
@@ -1956,7 +1956,7 @@ try {
 
   if ($PSCmdlet.ShouldProcess($InstallDir, "Install Windows Admin Center")) {
     Assert-WacInstallLayout
-    Move-WacLegacyMarker -Marker $setupMarker
+    Save-WacRecoveryMarker -Marker $setupMarker -ForUpdate:$RefreshInstaller
     Write-Log "Stopping/removing previous WAC services and bindings" "STEP" -Phase "Cleanup"
     Stop-And-DeleteService $script:ServiceName
     Stop-And-DeleteService $script:AccountServiceName

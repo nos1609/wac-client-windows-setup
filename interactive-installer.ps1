@@ -1878,6 +1878,7 @@ function Start-WacTuiWizard {
         $config.InstallMode = $mode
         break
       }
+      if ($installState.IsInstalledByThisSetup) { $config.KeepExistingData = $true }
       $config.Action = "Express"
       $config.InstallMode = "Express"
       break

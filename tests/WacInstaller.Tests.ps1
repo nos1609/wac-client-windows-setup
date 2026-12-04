@@ -12,7 +12,31 @@
     (Get-WacTuiActionItems $managed).Count | Should -Be 5
   }
 
-  Context 'Update selection in the wizard' {
+  Context 'Update and repair selection in the wizard' {
+    BeforeEach {
+      Mock Get-WacTuiCurrentPlatformRisk { [pscustomobject]@{ Code = 'WinClientX64' } }
+      Mock Set-WacTuiWizardWindowSize {}
+      Mock Show-WacTuiFrame {}
+      Mock Read-WacTuiWelcomeAction { 'Next' }
+      Mock Show-WacTuiLicenseScreen { 'Next' }
+      Mock Read-WacTuiReadyAction { 'Install' }
+      Mock Invoke-WacTuiApply {}
+    }
+
+    It 'keeps existing data in Express for a managed installation (<managed>)' -TestCases @(
+      @{managed=$true}
+      @{managed=$false}
+    ) {
+      param($managed)
+      $script:installStateFixture = [pscustomobject]@{
+        IsInstalledByThisSetup=$managed; MarkerStatus=$(if ($managed) { 'Valid' } else { 'Absent' }); Config=(New-WacTuiConfig)
+      }
+      Mock Get-WacTuiInstallState { $script:installStateFixture }
+      Mock Read-WacTuiModeChoice { 'Express' }
+      $config = Start-WacTuiWizard
+      ((ConvertTo-WacSetupEngineArguments $config) -contains '-KeepExistingData') | Should -Be $managed
+    }
+
     It 'updates using saved settings and a fresh installer even after editing the custom plan' {
       $script:savedConfig = New-WacTuiConfig
       $script:savedConfig.Port = 7443
@@ -22,11 +46,6 @@
       Mock Get-WacTuiInstallState {
         [pscustomobject]@{ IsInstalledByThisSetup = $true; MarkerStatus = 'Valid'; Config = $script:savedConfig }
       }
-      Mock Get-WacTuiCurrentPlatformRisk { [pscustomobject]@{ Code = 'WinClientX64' } }
-      Mock Set-WacTuiWizardWindowSize {}
-      Mock Show-WacTuiFrame {}
-      Mock Read-WacTuiWelcomeAction { 'Next' }
-      Mock Show-WacTuiLicenseScreen { 'Next' }
       Mock Read-WacTuiModeChoice { $script:choices.Dequeue() }
       Mock Edit-WacTuiCustomConfig {
         $Config.InstallerPath = 'cached.exe'
@@ -34,8 +53,6 @@
         $Config.Port = 1234
         'Back'
       }
-      Mock Read-WacTuiReadyAction { 'Install' }
-      Mock Invoke-WacTuiApply {}
 
       $config = Start-WacTuiWizard
       $config.Action | Should -Be 'Update'
