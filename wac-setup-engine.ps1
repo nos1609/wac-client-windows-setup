@@ -423,7 +423,11 @@ function Invoke-SelfElevated {
   }
   try {
     $child.WaitForExit()
-    if ($child.ExitCode -ne 0) { Write-Warning ((Get-Text "FailedLog") -f $script:LogPath) }
+    if ($child.ExitCode -ne 0) {
+      Write-Warning ((Get-Text "FailedLog") -f $script:LogPath)
+    } else {
+      Write-Host ((Get-Text "LogPath") -f $script:LogPath)
+    }
     return $child.ExitCode
   } finally { $child.Dispose() }
 }

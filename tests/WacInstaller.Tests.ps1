@@ -141,15 +141,33 @@
         $start.UseShellExecute = $false
         [Diagnostics.Process]::Start($start)
       }
-      $result = @(Invoke-SelfElevated 3>&1)
+      $result = @(Invoke-SelfElevated 3>&1 6>&1)
       $result[-1] | Should -Be $Code
       $warnings = @($result | Where-Object { $_ -is [Management.Automation.WarningRecord] })
       if ($Code -eq 0) {
         $warnings.Count | Should -Be 0
+        $messages = @($result | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { $_.ToString() })
+        $messages | Should -Contain ((Get-Text 'LogPath') -f $log)
       } else {
         $warnings.Count | Should -Be 1
         $warnings[0].Message | Should -Be ((Get-Text 'FailedLog') -f $log)
       }
+    }
+  }
+
+  It 'keeps child diagnostics when the log directory is <Kind>' -TestCases @(
+    @{Kind='missing'}, @{Kind='blocked'}
+  ) {
+    param($Kind)
+    $parent = Join-Path $TestDrive $Kind
+    $plan = [pscustomobject]@{ LogPath = (Join-Path $parent 'setup.log') }
+    $runner = [pscustomobject]@{ StdErrTask = [pscustomobject]@{ Result = 'child setup error' } }
+    if ($Kind -eq 'blocked') { [IO.File]::WriteAllText($parent, 'occupied') }
+    $output = @(Add-WacTuiChildProcessOutputToLog -Plan $plan -Runner $runner 3>&1)
+    if ($Kind -eq 'blocked') {
+      ($output -join ' ') | Should -Match 'child setup error'
+    } else {
+      (Get-Content -LiteralPath $plan.LogPath -Encoding UTF8) | Should -Contain 'child setup error'
     }
   }
 

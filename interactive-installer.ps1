@@ -1679,7 +1679,14 @@ function Add-WacTuiChildProcessOutputToLog {
   }
 
   if ($entries.Count -gt 0) {
-    Add-Content -LiteralPath $Plan.LogPath -Value ([string[]]$entries.ToArray()) -Encoding UTF8
+    try {
+      $directory = Split-Path -Parent $Plan.LogPath
+      if ($directory) { [void][IO.Directory]::CreateDirectory($directory) }
+      Add-Content -LiteralPath $Plan.LogPath -Value $entries.ToArray() -Encoding UTF8 -ErrorAction Stop
+    } catch {
+      $entries.Insert(0, $_.Exception.Message)
+      Write-Warning ($entries -join [Environment]::NewLine)
+    }
   }
 }
 
