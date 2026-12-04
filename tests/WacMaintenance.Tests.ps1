@@ -420,6 +420,27 @@
   }
 
   Context 'Upgrade directory fixtures' {
+    It 'keeps the WAC 2611 module path below the Windows extractor limit' {
+      Mock Get-WacMaintenanceDirectory { $TestDrive }
+      Mock Save-WacInstallerFromAkaMs { Join-Path $DownloadDir 'setup.exe' }
+      $RefreshInstaller = $true
+      $SkipExtraction = $false
+      $InstallerPath = $ExtractOut = $null
+      $stageUpdate = $ast.EndBlock.Statements[-1].Body.Statements | Where-Object {
+        $_ -is [Management.Automation.Language.IfStatementAst] -and
+          $_.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -eq 'Save-WacInstallerFromAkaMs' }, $false) -and
+          $_.Clauses[0].Item1.Extent.Text -eq '$RefreshInstaller'
+      }
+      . ([scriptblock]::Create($stageUpdate.Extent.Text))
+      $maintenanceRoot = (Get-Item -LiteralPath $TestDrive).FullName
+      (Split-Path -Parent $freshDir) | Should -Be $maintenanceRoot
+      $module = 'Microsoft.WindowsAdminCenter.ConversionAgentRegistration'
+      $relativeOutput = $ExtractOut.Substring($maintenanceRoot.Length).Replace('/', '\')
+      $modulePath = "C:\Program Files\WacClientCertificateMaintenance$relativeOutput\app\Enterprise\ConversionAgent\PowerShellModules\$module\$module.psd1"
+      $modulePath.Length | Should -BeLessThan 260
+    }
+
     It 'preserves data for this install and persists the chosen default (<case>)' -TestCases @(
       @{case='refresh existing data'; refresh=$true; existing=$true; marked=$false; keep=$false; preserve=$true}
       @{case='refresh with marker'; refresh=$true; existing=$false; marked=$true; keep=$false; preserve=$true}

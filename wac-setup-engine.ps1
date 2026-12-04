@@ -1850,8 +1850,8 @@ try {
 
   if ($RefreshInstaller) {
     if ($InstallerPath -or $SkipExtraction) { throw '-RefreshInstaller requires a fresh online installer and extraction.' }
-    # Stage under the access-controlled directory checked by Enter-WacMaintenanceLock.
-    $stagePath = Join-Path (Get-WacMaintenanceDirectory) ('update-' + [guid]::NewGuid().ToString('N'))
+    # Keep long WAC module paths within innoextract's limit under the protected directory.
+    $stagePath = Join-Path (Get-WacMaintenanceDirectory) ([IO.Path]::GetRandomFileName())
     $freshDir = (New-Item -ItemType Directory -Path $stagePath -ErrorAction Stop).FullName
     $InstallerPath = Save-WacInstallerFromAkaMs -DownloadDir $freshDir
     if (-not $InstallerPath) { throw (Get-Text "FreshDownloadFailed") }
