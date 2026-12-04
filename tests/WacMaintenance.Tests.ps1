@@ -329,13 +329,40 @@
 
   Context 'Update version gate' {
     BeforeAll {
+      function New-GatewayVersionFixture($Path, $Version) {
+        $typeName = 'GatewayFixture' + $Version.Replace('.', '_')
+        $source = '[assembly: System.Reflection.AssemblyFileVersion("{0}")] public class {1} {{}}' -f $Version, $typeName
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+          Add-Type -TypeDefinition $source -OutputAssembly $Path
+          return
+        }
+
+        # PowerShell Core's Add-Type omits the native VERSIONINFO read by Windows FileVersionInfo.
+        $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
+        $reference = [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location)
+        $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
+          [Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
+        $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+          $typeName, [Microsoft.CodeAnalysis.SyntaxTree[]]@($syntax),
+          [Microsoft.CodeAnalysis.MetadataReference[]]@($reference), $options)
+        $output = [IO.MemoryStream]::new()
+        $resources = $compilation.CreateDefaultWin32Resources($true, $true, $null, $null)
+        try {
+          $result = $compilation.Emit($output, $null, $null, $resources)
+          if (-not $result.Success) { throw "Cannot create fixture for ${Version}: $($result.Diagnostics -join ', ')" }
+          [IO.File]::WriteAllBytes($Path, $output.ToArray())
+        } finally {
+          $resources.Dispose()
+          $output.Dispose()
+        }
+      }
+
       # Use real PE version resources without installing or launching a gateway.
       $versionFixtures = @{}
       foreach ($version in '2.6.9.18', '2.6.10.1', '3.0.0.6', '0.0.0.0') {
         $path = Join-Path $TestDrive ("gateway-$version.dll")
-        $typeName = 'GatewayFixture' + $version.Replace('.', '_')
-        $source = '[assembly: System.Reflection.AssemblyFileVersion("{0}")] public class {1} {{}}' -f $version, $typeName
-        Add-Type -TypeDefinition $source -OutputAssembly $path
+        New-GatewayVersionFixture $path $version
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion | Should -Be $version
         $versionFixtures[$version] = $path
       }
       $versionFixtures['missing'] = Join-Path $TestDrive 'absent.exe'
