@@ -352,11 +352,13 @@ To repair or reinstall through the TUI, run:
 install-wac.cmd
 ```
 
-By default, existing WAC files and data are replaced. To preserve `C:\ProgramData\WindowsAdminCenter`, enable `Preserve existing WAC data` in the TUI or run the setup engine directly:
+If the wizard finds a WAC setup marker, select **Reinstall / repair**. The wizard replaces the program files and keeps the database and connections. When changing settings, select **Keep existing WAC data**. To repair from the command line, specify `-KeepExistingData`.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\wac-setup-engine.ps1 -KeepExistingData
 ```
+
+To start with an empty database, select **Full uninstall, including WAC data**. This deletes the data directory and its saved connections. Then run `install-wac.cmd` again and install WAC.
 
 ### Recover and renew the gateway certificate
 
