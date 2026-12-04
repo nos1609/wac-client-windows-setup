@@ -82,9 +82,11 @@ If WAC must open both as `https://localhost:6600` and through an external DNS al
 
 `install-wac.cmd` opens the interactive terminal wizard by default. The wizard uses only built-in PowerShell features, shows a short ready-to-install summary, and keeps the full low-level plan behind a separate `Details` action.
 
-During installation, the wizard avoids opening a separate administrator console when Windows allows it. If the current terminal is already elevated, the engine runs directly from it. If the current terminal is not elevated and Windows sudo is enabled, the wizard only shows the UAC consent prompt and then continues updating the same screen. If Windows sudo is unavailable, the wizard falls back to standard `runas` elevation: UAC starts an elevated child process, while the main window keeps reading the shared setup log. The installer engine itself is run with Windows PowerShell 5.1 so `Enable-PSRemoting` configures classic WinRM instead of only PowerShell 7 configurations.
+The wizard asks for UAC approval when needed. It follows the elevated Windows PowerShell process and displays its final result in the original window. The engine runs without keyboard input.
 
 The install progress is driven by the real `C:\WAC-Diag\wac-setup-install-*.log` file: the progress bar moves only when actual setup phases appear in the log, and the bottom of the screen shows cleaned recent log lines without low-level `RUN`/`EXIT` noise.
+
+The wizard and setup log use the Windows display language. To select a language, run `install-wac.cmd -Language Ru` or `install-wac.cmd -Language En`. The log preserves diagnostic output from external programs.
 
 In `Custom setup`, values are changed directly inside the wizard. Use arrow keys to move by row, `Space` to toggle checkboxes and cycle values, and `Enter` to edit the selected field or press the selected button. Digits and letters remain only as accelerators.
 
@@ -92,15 +94,19 @@ Available fields: install directory, data directory, gateway HTTPS port, service
 
 When the wizard runs on ARM64, the first action screen shows a separate red warning. There is no ARM64 checkbox in custom setup: the interactive wizard adds `-SkipArchitectureCheck` automatically, while direct `wac-setup-engine.ps1` runs still require that switch explicitly.
 
-If WAC was already installed by this package, the wizard reads the protected marker at `%ProgramFiles%\WacClientCertificateMaintenance\wac-setup.json` and shows uninstall as the first action. Normal uninstall removes services, the scheduled task, HTTP.SYS binding, firewall rules, and program files, while keeping WAC data. Full uninstall also removes the WAC data directory and is highlighted as a risky action. During upgrade or certificate recovery, setup checks the legacy installation path against the registered service and moves the marker out of the data directory.
+If WAC was already installed by this package, the wizard reads the protected marker at `%ProgramFiles%\WacClientCertificateMaintenance\wac-setup.json` and offers **Update Windows Admin Center (keep data)** first. Normal uninstall removes services, the scheduled task, HTTP.SYS binding, firewall rules, and program files, while keeping WAC data. Full uninstall also removes the WAC data directory and is highlighted as a risky action. During upgrade or certificate recovery, setup checks the legacy installation path against the registered service and moves the marker out of the data directory.
 
-To upgrade an existing installation to Administration Mode, open PowerShell as administrator in the wrapper directory.
+If an update stops after service shutdown, open the wizard and select **Reinstall / repair**. For an installation with a setup marker, the wizard keeps the database and connections. To repair from PowerShell, run `wac-setup-engine.ps1` with `-KeepExistingData`. Use `-InstallerPath` to select the same signed WAC installer used for the update.
+
+To update from the command line, open PowerShell as an administrator in the wrapper directory.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\wac-setup-engine.ps1 -RefreshInstaller
 ```
 
 This downloads a fresh Microsoft-signed EXE to a separate directory, extracts it there, and preserves data for an installation with a marker. The default path still supports offline setup from a local EXE or cache. The WAC 2611 installer (WinGet package 3.0.0.6) combines Administration Mode and Virtualization Mode. The wrapper configures the Administration Mode services.
+
+The wizard and `-RefreshInstaller` compare the numeric file version of `Service\WindowsAdminCenter.exe` in the installed WAC and in the signed package before stopping services. Only a newer version is installed. Equal versions report “WAC is already up to date”. An older package, a missing setup marker or service registration, or an unreadable gateway version stops the update with an error.
 
 During an upgrade, setup rebuilds the program directory and the `Updater` data subdirectory from the verified package. Administrators and SYSTEM can write to executable files. The WAC service retains write access to the database and logs. For custom paths, select separate local directories with protected parent directories.
 
@@ -346,11 +352,13 @@ To repair or reinstall through the TUI, run:
 install-wac.cmd
 ```
 
-By default, existing WAC files and data are replaced. To preserve `C:\ProgramData\WindowsAdminCenter`, enable `Preserve existing WAC data` in the TUI or run the setup engine directly:
+If the wizard finds a WAC setup marker, select **Reinstall / repair**. The wizard replaces the program files and keeps the database and connections. When changing settings, select **Keep existing WAC data**. To repair from the command line, specify `-KeepExistingData`.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\wac-setup-engine.ps1 -KeepExistingData
 ```
+
+To start with an empty database, select **Full uninstall, including WAC data**. This deletes the data directory and its saved connections. Then run `install-wac.cmd` again and install WAC.
 
 ### Recover and renew the gateway certificate
 

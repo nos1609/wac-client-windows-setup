@@ -179,10 +179,14 @@ function Write-WacProtectedMarker {
   }
 }
 
-function Move-WacLegacyMarker {
-  param($Marker)
-  # Keep a verified installation record if setup stops after deleting the service.
-  if ($Marker -and -not [IO.File]::Exists((Get-WacProtectedMarkerPath))) {
+function Save-WacRecoveryMarker {
+  param($Marker, [switch]$ForUpdate)
+  if (-not $Marker) { return }
+  if ($ForUpdate) {
+    # A repair must retain the database even if setup stops before registering the new service.
+    Add-Member -InputObject $Marker -NotePropertyName keepExistingData -NotePropertyValue $true -Force
+  }
+  if ($ForUpdate -or -not [IO.File]::Exists((Get-WacProtectedMarkerPath))) {
     Write-WacProtectedMarker $Marker
   }
 }
@@ -467,5 +471,5 @@ function Invoke-WacCertificateRotation {
   Write-WacProtectedMarker $marker
   Write-WacJsonAtomic (Join-Path $dir 'settings.json') $State
   Remove-Item -LiteralPath $pendingPath -Force
-  Write-Log ("Renewed WAC certificate, expires {0:o}" -f $next.NotAfter)
+  Write-Log "Renewed WAC certificate, expires {0:o}" -FormatArgs @($next.NotAfter)
 }

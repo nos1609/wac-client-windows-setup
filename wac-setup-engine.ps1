@@ -39,6 +39,7 @@ param(
   [switch]$RenewCertificate,
   [switch]$ScheduledRenewal,
   [switch]$RefreshInstaller,
+  [switch]$RequireSetupMarker,
   [switch]$SkipExtraction,
   [switch]$SkipPsRemoting,
   [switch]$KeepExistingData,
@@ -91,7 +92,7 @@ if ([string]::IsNullOrWhiteSpace($LogPath)) {
   $script:DiagDir = "C:\WAC-Diag"
   $script:LogPath = Join-Path $script:DiagDir ("wac-setup-install-{0}.log" -f $script:Stamp)
 } else {
-  $script:LogPath = $LogPath
+  $script:LogPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
   $script:DiagDir = Split-Path -Parent $script:LogPath
 }
 $script:Language = if ($Language -eq "Auto") {
@@ -141,13 +142,53 @@ $script:Text = @{
     En = "innoextract failed to start: a required DLL is missing. Check tools\libbz2-1.dll."
     Ru = ConvertFrom-CodePoint 0x0069 0x006E 0x006E 0x006F 0x0065 0x0078 0x0074 0x0072 0x0061 0x0063 0x0074 0x0020 0x043D 0x0435 0x0020 0x0437 0x0430 0x043F 0x0443 0x0441 0x0442 0x0438 0x043B 0x0441 0x044F 0x003A 0x0020 0x043D 0x0435 0x0020 0x043D 0x0430 0x0439 0x0434 0x0435 0x043D 0x0430 0x0020 0x043D 0x0443 0x0436 0x043D 0x0430 0x044F 0x0020 0x0044 0x004C 0x004C 0x002E 0x0020 0x041F 0x0440 0x043E 0x0432 0x0435 0x0440 0x044C 0x0442 0x0435 0x0020 0x0074 0x006F 0x006F 0x006C 0x0073 0x005C 0x006C 0x0069 0x0062 0x0062 0x007A 0x0032 0x002D 0x0031 0x002E 0x0064 0x006C 0x006C 0x002E
   }
+  ElevationCancelled = @{
+    En = "Administrator approval was cancelled."
+    Ru = "Запрос прав администратора отменён."
+  }
+  ElevationFailed = @{
+    En = "Could not start setup with administrator rights: {0}"
+    Ru = "Не удалось запустить установку с правами администратора: {0}"
+  }
   RequestingAdmin = @{
     En = "Requesting administrator privileges. UAC will open an elevated PowerShell window."
     Ru = ConvertFrom-CodePoint 0x0417 0x0430 0x043F 0x0440 0x0430 0x0448 0x0438 0x0432 0x0430 0x044E 0x0020 0x043F 0x0440 0x0430 0x0432 0x0430 0x0020 0x0430 0x0434 0x043C 0x0438 0x043D 0x0438 0x0441 0x0442 0x0440 0x0430 0x0442 0x043E 0x0440 0x0430 0x002E 0x0020 0x0055 0x0041 0x0043 0x0020 0x043E 0x0442 0x043A 0x0440 0x043E 0x0435 0x0442 0x0020 0x043F 0x043E 0x0432 0x044B 0x0448 0x0435 0x043D 0x043D 0x043E 0x0435 0x0020 0x043E 0x043A 0x043D 0x043E 0x0020 0x0050 0x006F 0x0077 0x0065 0x0072 0x0053 0x0068 0x0065 0x006C 0x006C 0x002E
   }
-  PressEnter = @{
-    En = "Press Enter to continue..."
-    Ru = ConvertFrom-CodePoint 0x0414 0x043B 0x044F 0x0020 0x043F 0x0440 0x043E 0x0434 0x043E 0x043B 0x0436 0x0435 0x043D 0x0438 0x044F 0x0020 0x043D 0x0430 0x0436 0x043C 0x0438 0x0442 0x0435 0x0020 0x0045 0x006E 0x0074 0x0065 0x0072 0x002E 0x002E 0x002E
+  FreshDownloadFailed = @{
+    En = "A fresh Microsoft installer could not be downloaded."
+    Ru = "Не удалось загрузить актуальный установщик Microsoft."
+  }
+  FreshDirectoryRequired = @{
+    En = "Refresh requires a new extraction directory."
+    Ru = "Для обновления требуется новый каталог распаковки."
+  }
+  InstallerMissing = @{
+    En = "Windows Admin Center installer was not found locally and download failed. Pass -InstallerPath."
+    Ru = "Не удалось найти или загрузить установщик Windows Admin Center. Укажите -InstallerPath."
+  }
+  UnexpectedSigner = @{
+    En = "Installer signature is valid, but the signer is not Microsoft Corporation."
+    Ru = "Установщик подписан другим издателем. Требуется подпись Microsoft Corporation."
+  }
+  ExtractorMissing = @{
+    En = "innoextract.exe not found locally and download failed. Put it next to this script or pass -InnoExtractPath."
+    Ru = "Не удалось найти или загрузить innoextract.exe. Поместите его рядом со скриптом или укажите -InnoExtractPath."
+  }
+  UnknownGatewayVersion = @{
+    En = "Cannot determine the WAC gateway version in {0}. Update stopped."
+    Ru = "Не удалось определить версию шлюза WAC в файле {0}. Обновление остановлено."
+  }
+  OlderGatewayVersion = @{
+    En = "The WAC package ({0}) is older than the installed gateway ({1}). Update stopped."
+    Ru = "Версия WAC в пакете ({0}) старее установленной ({1}). Обновление остановлено."
+  }
+  MissingGatewayService = @{
+    En = "Update requires the registered WindowsAdminCenter service. After an interrupted update, choose Reinstall / repair in the wizard or run the setup engine with -KeepExistingData."
+    Ru = "Для обновления требуется зарегистрированная служба WindowsAdminCenter. После прерванного обновления выберите в мастере «Переустановить / восстановить» или запустите движок с параметром -KeepExistingData."
+  }
+  MissingUpdateMarker = @{
+    En = "Update requires the existing WAC setup marker."
+    Ru = "Для обновления требуется маркер установленного WAC."
   }
   UninstallComplete = @{
     En = "Windows Admin Center uninstall completed."
@@ -208,11 +249,110 @@ function Write-UserText {
   Add-LogContent -Value ("[{0}] [USER] {1}" -f (Get-Date -Format "HH:mm:ss"), $line)
 }
 
+$script:RussianLogMessages = @{
+  'Could not remove temporary update directory {0}: {1}' = 'Не удалось удалить временный каталог обновления {0}: {1}'
+  'WAC is already up to date (version {0}).' = 'WAC уже актуальна (версия {0}).'
+  'Updating WAC from {0} to {1}.' = 'Обновление WAC с версии {0} до {1}.'
+  'Setup failed: {0}' = 'Ошибка установки: {0}'
+  'Looking for a signed local WAC installer' = 'Поиск и проверка подписи локального установщика WAC'
+  'RUN: {0} {1}' = 'Команда: {0} {1}'
+  'TIMEOUT {0}: exceeded {1} seconds' = 'Превышено время ожидания {0} ({1} с)'
+  'EXIT {0}: {1}' = 'Код выхода {0}: {1}'
+  'Ignoring cached Windows Admin Center installer that could not be validated: {0}' = 'Не удалось проверить установщик WAC в кэше: {0}'
+  'Ignoring cached Windows Admin Center installer with invalid signature: {0} ({1})' = 'У установщика WAC в кэше недействительная подпись: {0} ({1})'
+  'Ignoring cached Windows Admin Center installer with unexpected signer: {0}' = 'Установщик WAC в кэше подписан другим издателем: {0}'
+  'Using cached Windows Admin Center installer: {0}' = 'Используется установщик WAC из кэша: {0}'
+  'winget.exe not found; skipping winget download' = 'winget.exe не найден. Загрузка через winget пропущена'
+  'Downloading Windows Admin Center installer with winget' = 'Загрузка установщика WAC через winget'
+  'winget download failed with exit code {0}; falling back to cached installer or aka.ms' = 'winget вернул код {0}. Поиск установщика в кэше или на aka.ms'
+  'Using cached Windows Admin Center installer after winget failure' = 'После ошибки winget используется установщик WAC из кэша'
+  'winget download completed but Windows Admin Center installer was not found; falling back to aka.ms' = 'После загрузки через winget установщик WAC не найден. Загрузка с aka.ms'
+  'Downloaded installer with winget: {0}' = 'Установщик загружен через winget: {0}'
+  'Downloading Windows Admin Center installer from https://aka.ms/WACDownload' = 'Загрузка установщика WAC с https://aka.ms/WACDownload'
+  'aka.ms download failed: {0}' = 'Не удалось загрузить установщик с aka.ms: {0}'
+  'Downloaded installer from aka.ms: {0}' = 'Установщик загружен с aka.ms: {0}'
+  'aka.ms download finished but installer file was not found' = 'Загрузка с aka.ms завершена, но файл установщика не найден'
+  'Downloading innoextract from {0}' = 'Загрузка innoextract с {0}'
+  'innoextract official zip download failed: {0}' = 'Не удалось загрузить официальный архив innoextract: {0}'
+  'Downloaded and expanded innoextract official zip: {0}' = 'Официальный архив innoextract загружен и распакован: {0}'
+  'innoextract official zip expanded but innoextract.exe was not found' = 'В распакованном архиве отсутствует innoextract.exe'
+  'OS: {0}; Version={1}; Build={2}; Arch={3}; ProductType={4}; SKU={5}' = 'ОС: {0}, версия {1}, сборка {2}, архитектура {3}, тип продукта {4}, SKU {5}'
+  'Stopping service {0}' = 'Остановка службы {0}'
+  'Certificate selected: Thumbprint={0} Subject={1}' = 'Выбран сертификат: отпечаток {0}, субъект {1}'
+  'Certificate DNS names: {0}' = 'DNS-имена сертификата: {0}'
+  'Using supplied certificate thumbprint {0}' = 'Используется заданный сертификат с отпечатком {0}'
+  'Reusing self-signed certificate {0}' = 'Используется существующий самоподписанный сертификат {0}'
+  'Existing certificate {0} does not cover required WAC names; creating a new one' = 'Сертификат {0} не покрывает нужные имена WAC. Будет создан новый сертификат'
+  'Creating self-signed certificate for {0}' = 'Создание самоподписанного сертификата для {0}'
+  'Certificate already trusted in LocalMachine Root: {0}' = 'Сертификат уже есть в доверенных корневых сертификатах компьютера: {0}'
+  'Trusting certificate in LocalMachine Root: {0}' = 'Добавление сертификата в доверенные корневые сертификаты компьютера: {0}'
+  'Granting NETWORK SERVICE access to certificate private key' = 'Выдача NETWORK SERVICE доступа к закрытому ключу сертификата'
+  'Could not resolve certificate private key via .NET API: {0}' = 'Не удалось найти закрытый ключ через .NET API: {0}'
+  'Could not resolve certificate private key file from certificate APIs or certutil output.' = 'Не удалось найти файл закрытого ключа через API сертификатов или certutil'
+  'No certificate private key ACL was changed; HTTPS may fail with Schannel 0x8009030D.' = 'Права на закрытый ключ не изменены. Возможна ошибка HTTPS Schannel 0x8009030D'
+  'Configuring appsettings.json' = 'Запись appsettings.json'
+  'Registering HTTP.SYS for port {0}' = 'Регистрация HTTP.SYS для порта {0}'
+  'Registering firewall rules' = 'Регистрация правил брандмауэра'
+  'NetworkAccess=LocalOnly; skipping inbound Windows Admin Center firewall rules' = 'Выбран локальный доступ. Входящие правила брандмауэра WAC пропущены'
+  'NetworkAccess={0} RemoteAddress={1}' = 'Сетевой доступ: {0}, удалённый адрес: {1}'
+  'Leaving WinRM TrustedHosts unchanged' = 'Список WinRM TrustedHosts сохранён без изменений'
+  'WinRM TrustedHosts is controlled by policy; leaving it unchanged' = 'Список WinRM TrustedHosts задан политикой. Значение сохранено'
+  'Configuring WinRM TrustedHosts=*' = 'Настройка WinRM TrustedHosts=*'
+  'Could not read WinRM TrustedHosts: {0}' = 'Не удалось прочитать WinRM TrustedHosts: {0}'
+  'TrustedHosts backup is not available; leaving current value unchanged' = 'Резервная копия TrustedHosts недоступна. Текущее значение сохранено'
+  'TrustedHosts changed after setup; leaving current value unchanged' = 'TrustedHosts изменён после установки. Текущее значение сохранено'
+  'Restoring WinRM TrustedHosts to previous value' = 'Восстановление прежнего значения WinRM TrustedHosts'
+  'WinRM over HTTPS disabled in WAC configuration; existing WinRM HTTPS listeners are left unchanged' = 'WinRM через HTTPS отключён в WAC. Существующие обработчики WinRM HTTPS сохранены'
+  'Configuring WinRM HTTPS listener on port 5986' = 'Настройка обработчика WinRM HTTPS на порту 5986'
+  'Registering services' = 'Регистрация служб'
+  'Unregistering Windows Admin Center updater scheduled task' = 'Удаление задачи обновления Windows Admin Center'
+  'WindowsAdminCenterUpdater.exe not found; skipping updater scheduled task' = 'WindowsAdminCenterUpdater.exe не найден. Регистрация задачи обновления пропущена'
+  'Copying Windows Admin Center updater files' = 'Копирование файлов обновления Windows Admin Center'
+  'WindowsAdminCenterUpdater.exe not found in updater data directory; skipping scheduled task' = 'В каталоге данных Updater нет WindowsAdminCenterUpdater.exe. Регистрация задачи пропущена'
+  'Registering Windows Admin Center updater scheduled task' = 'Регистрация задачи обновления Windows Admin Center'
+  'efbundle.exe not found; skipping database initialization' = 'efbundle.exe не найден. Инициализация базы данных пропущена'
+  'Initializing WAC database' = 'Инициализация базы данных WAC'
+  'Wrote setup marker: {0}' = 'Маркер установки записан: {0}'
+  'TCP port {0} is listening' = 'TCP-порт {0} принимает подключения'
+  'Service is running but TCP port {0} did not accept a local connection yet' = 'Служба работает, но TCP-порт {0} пока не принял локальное подключение'
+  'Removing Windows Admin Center firewall rules' = 'Удаление правил брандмауэра Windows Admin Center'
+  'Uninstalling Windows Admin Center' = 'Удаление Windows Admin Center'
+  'Removing install directory: {0}' = 'Удаление каталога установки: {0}'
+  'Removing WAC data directory: {0}' = 'Удаление каталога данных WAC: {0}'
+  'Keeping WAC data directory: {0}' = 'Сохранение каталога данных WAC: {0}'
+  'InstallDir={0}' = 'Каталог установки: {0}'
+  'DataDir={0}' = 'Каталог данных: {0}'
+  'Port={0} PurgeData={1}' = 'Порт: {0}, удаление данных: {1}'
+  'InstallerPath={0}' = 'Установщик: {0}'
+  'ExtractOut={0}' = 'Каталог распаковки: {0}'
+  'Port={0} ServicePortRange={1}-{2} EndpointFqdn={3} ServiceFqdn={4}' = 'Порт шлюза: {0}, служебные порты: {1}–{2}, имя шлюза: {3}, имя службы: {4}'
+  'SoftwareUpdateMode={0} DiagnosticDataMode={1} NetworkAccess={2} TrustedHostsMode={3} WinRmHttpsMode={4}' = 'Режим обновлений: {0}, диагностика: {1}, сетевой доступ: {2}, TrustedHosts: {3}, WinRM HTTPS: {4}'
+  'Language={0}' = 'Язык журнала: {0}'
+  'Installer signature status: {0}' = 'Состояние подписи установщика: {0}'
+  'Installer signature signer: {0}' = 'Издатель установщика: {0}'
+  'Extracting installer payload with {0}' = 'Распаковка установщика с помощью {0}'
+  'Stopping/removing previous WAC services and bindings' = 'Остановка и удаление прежних служб и привязок WAC'
+  'Copying files' = 'Копирование файлов'
+  'Enabling PowerShell remoting' = 'Включение удалённого взаимодействия PowerShell'
+  'Skipping TrustedHosts configuration because PowerShell Remoting step is disabled' = 'Настройка TrustedHosts пропущена: удалённое взаимодействие PowerShell отключено'
+  'Skipping WinRM HTTPS listener because PowerShell Remoting step is disabled' = 'Настройка обработчика WinRM HTTPS пропущена: удалённое взаимодействие PowerShell отключено'
+  'Starting WindowsAdminCenter service' = 'Запуск службы WindowsAdminCenter'
+  'Service status: {0}' = 'Состояние службы: {0}'
+  'Renewed WAC certificate, expires {0:o}' = 'Сертификат WAC обновлён. Действует до {0:o}'
+}
+
 function Write-Log {
   param(
     [Parameter(Mandatory = $true)][string]$Message,
-    [ValidateSet("INFO", "WARN", "ERROR", "STEP")][string]$Level = "INFO"
+    [ValidateSet("INFO", "WARN", "ERROR", "STEP")][string]$Level = "INFO",
+    [object[]]$FormatArgs = @(),
+    [string]$Phase = ""
   )
+  if ($script:Language -eq "Ru" -and $script:RussianLogMessages.ContainsKey($Message)) {
+    $Message = $script:RussianLogMessages[$Message]
+  }
+  if ($FormatArgs.Count) { $Message = $Message -f $FormatArgs }
+  if ($Phase) { $Message = "[phase=$Phase] $Message" }
   $line = "[{0}] [{1}] {2}" -f (Get-Date -Format "HH:mm:ss"), $Level, $Message
   Write-Host $line
   Add-LogContent -Value $line
@@ -233,16 +373,13 @@ function Join-CommandArgument {
 function Get-ElevationArgumentString {
   $items = New-Object System.Collections.Generic.List[string]
   $baseArgs = @("-NoLogo", "-NoProfile")
-  if ($env:WAC_WAIT_ON_EXIT -eq "1") {
-    $baseArgs += "-NoExit"
-  }
-  $baseArgs += @("-ExecutionPolicy", "Bypass", "-File", $PSCommandPath)
+  $baseArgs += @("-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-LogPath", $script:LogPath)
   foreach ($item in $baseArgs) {
     [void]$items.Add((Join-CommandArgument $item))
   }
 
   foreach ($key in $script:OriginalBoundParameters.Keys) {
-    if ($key -in @("WhatIf", "Confirm")) { continue }
+    if ($key -in "WhatIf", "LogPath") { continue }
     $value = $script:OriginalBoundParameters[$key]
     if ($value -is [System.Management.Automation.SwitchParameter]) {
       if ($value.IsPresent) { [void]$items.Add("-$key") }
@@ -256,54 +393,43 @@ function Get-ElevationArgumentString {
   return ($items -join " ")
 }
 
-function Get-WindowsTerminalPath {
-  $command = Get-Command "wt.exe" -ErrorAction SilentlyContinue
-  if ($command -and $command.Source) { return $command.Source }
-
-  $candidate = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\wt.exe"
-  if (Test-Path -LiteralPath $candidate) { return $candidate }
-
-  return ""
-}
-
-function Get-WindowsTerminalElevationArgumentString {
-  param([Parameter(Mandatory = $true)][string]$HostPath)
-
-  $items = New-Object System.Collections.Generic.List[string]
-  foreach ($item in @("new-tab", "--title", "WAC elevated - WAC", "--", $HostPath)) {
-    [void]$items.Add((Join-CommandArgument $item))
-  }
-  [void]$items.Add((Get-ElevationArgumentString))
-  return ($items -join " ")
+function Start-WacElevatedProcess {
+  $hostExe = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh.exe" } else { "powershell.exe" }
+  $startInfo = [Diagnostics.ProcessStartInfo]::new()
+  $startInfo.FileName = Join-Path $PSHOME $hostExe
+  $startInfo.Arguments = Get-ElevationArgumentString
+  $startInfo.UseShellExecute = $true
+  $startInfo.Verb = "runas"
+  return [Diagnostics.Process]::Start($startInfo)
 }
 
 function Invoke-SelfElevated {
-  if (Test-Admin) { return }
-
   Write-Host (Get-Text "RequestingAdmin")
-  $hostPath = (Get-Process -Id $PID).Path
-  if ([string]::IsNullOrWhiteSpace($hostPath)) {
-    $hostPath = Join-Path $PSHOME "powershell.exe"
-  }
-
-  $terminalPath = Get-WindowsTerminalPath
-  if (-not [string]::IsNullOrWhiteSpace($terminalPath)) {
+  try {
+    $child = Start-WacElevatedProcess
+  } catch {
+    $reason = $_.Exception.GetBaseException()
+    $cancelled = $reason -is [ComponentModel.Win32Exception] -and $reason.NativeErrorCode -eq 1223
+    $message = if ($cancelled) { Get-Text "ElevationCancelled" } else { (Get-Text "ElevationFailed") -f $reason.Message }
+    Write-Warning $message
     try {
-      Start-Process -FilePath $terminalPath -ArgumentList (Get-WindowsTerminalElevationArgumentString -HostPath $hostPath) -Verb RunAs
-      exit 0
+      if ($script:DiagDir) { [void][IO.Directory]::CreateDirectory($script:DiagDir) }
+      Add-LogContent -Value ("[{0}] [ERROR] {1}" -f (Get-Date -Format "HH:mm:ss"), $message)
     } catch {
-      Write-Host ("Windows Terminal elevation failed, falling back to PowerShell host: {0}" -f $_.Exception.Message)
+      Write-Warning $_.Exception.Message
     }
+    if ($cancelled) { return 1223 }
+    return 1
   }
-
-  Start-Process -FilePath $hostPath -ArgumentList (Get-ElevationArgumentString) -Verb RunAs
-  exit 0
-}
-
-function Wait-IfRequested {
-  if ($env:WAC_WAIT_ON_EXIT -eq "1") {
-    try { [void](Read-Host (Get-Text "PressEnter")) } catch {}
-  }
+  try {
+    $child.WaitForExit()
+    if ($child.ExitCode -ne 0) {
+      Write-Warning ((Get-Text "FailedLog") -f $script:LogPath)
+    } else {
+      Write-Host ((Get-Text "LogPath") -f $script:LogPath)
+    }
+    return $child.ExitCode
+  } finally { $child.Dispose() }
 }
 
 if (($GenerateCertificate -and $CertificateThumbprint) -or (($RenewCertificate -or $ScheduledRenewal) -and ($Uninstall -or $GenerateCertificate -or $CertificateThumbprint -or $RefreshInstaller))) {
@@ -313,7 +439,7 @@ if ($WhatIfPreference) {
   Write-Host 'Preview only. No WAC installation or maintenance operations will run.'
   return
 }
-Invoke-SelfElevated
+if (-not (Test-Admin)) { exit (Invoke-SelfElevated) }
 New-Item -ItemType Directory -Path $script:DiagDir -Force | Out-Null
 
 function Assert-Admin {
@@ -329,7 +455,7 @@ function Invoke-LoggedProcess {
     [bool]$LogOutputOnSuccess = $true
   )
 
-  Write-Log ("RUN: {0} {1}" -f $FilePath, ($ArgumentList -join " "))
+  Write-Log "RUN: {0} {1}" -FormatArgs @($FilePath, ($ArgumentList -join " "))
   $previousLocation = Get-Location
   try {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -362,7 +488,7 @@ function Invoke-LoggedProcess {
 
     if (-not $completed) {
       try { $process.Kill() } catch {}
-      Write-Log ("TIMEOUT {0}: exceeded {1} seconds" -f $FilePath, $TimeoutSeconds) "WARN"
+      Write-Log "TIMEOUT {0}: exceeded {1} seconds" "WARN" -FormatArgs @($FilePath, $TimeoutSeconds)
       return [pscustomobject]@{ ExitCode = -1; StdOut = ""; StdErr = "Timed out after $TimeoutSeconds seconds."; TimedOut = $true }
     }
 
@@ -370,7 +496,7 @@ function Invoke-LoggedProcess {
     $stderr = $stderrTask.Result
     if ($stdout -and ($LogOutputOnSuccess -or $process.ExitCode -ne 0)) { Add-LogContent -Value $stdout }
     if ($stderr -and ($LogOutputOnSuccess -or $process.ExitCode -ne 0)) { Add-LogContent -Value $stderr }
-    Write-Log ("EXIT {0}: {1}" -f $FilePath, $process.ExitCode)
+    Write-Log "EXIT {0}: {1}" -FormatArgs @($FilePath, $process.ExitCode)
     return [pscustomobject]@{ ExitCode = $process.ExitCode; StdOut = $stdout; StdErr = $stderr; TimedOut = $false }
   } finally {
     Set-Location -LiteralPath $previousLocation.Path
@@ -423,16 +549,16 @@ function Test-WacInstallerAuthenticode {
   try {
     $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
   } catch {
-    Write-Log "Ignoring cached Windows Admin Center installer that could not be validated: $Path" "WARN"
+    Write-Log "Ignoring cached Windows Admin Center installer that could not be validated: {0}" "WARN" -FormatArgs @($Path)
     return $false
   }
 
   if ($sig.Status -ne "Valid") {
-    Write-Log "Ignoring cached Windows Admin Center installer with invalid signature: $Path ($($sig.Status))" "WARN"
+    Write-Log "Ignoring cached Windows Admin Center installer with invalid signature: {0} ({1})" "WARN" -FormatArgs @($Path, $sig.Status)
     return $false
   }
   if ($null -eq $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch "(^|,\s*)O=Microsoft Corporation(,|$)") {
-    Write-Log "Ignoring cached Windows Admin Center installer with unexpected signer: $Path" "WARN"
+    Write-Log "Ignoring cached Windows Admin Center installer with unexpected signer: {0}" "WARN" -FormatArgs @($Path)
     return $false
   }
 
@@ -446,7 +572,7 @@ function Get-CachedWacInstaller {
   foreach ($installer in @($candidates)) {
     if ([string]::IsNullOrWhiteSpace($installer)) { continue }
     if (Test-WacInstallerAuthenticode -Path $installer) {
-      Write-Log "Using cached Windows Admin Center installer: $installer"
+      Write-Log "Using cached Windows Admin Center installer: {0}" -FormatArgs @($installer)
       return $installer
     }
   }
@@ -479,7 +605,7 @@ function Save-WacInstallerFromWinget {
 
   $result = Invoke-LoggedProcess -FilePath $winget.Source -ArgumentList $arguments -TimeoutSeconds $script:WingetDownloadTimeoutSeconds -LogOutputOnSuccess:$false
   if ($result.ExitCode -ne 0) {
-    Write-Log "winget download failed with exit code $($result.ExitCode); falling back to cached installer or aka.ms" "WARN"
+    Write-Log "winget download failed with exit code {0}; falling back to cached installer or aka.ms" "WARN" -FormatArgs @($result.ExitCode)
     $cachedInstaller = Get-CachedWacInstaller
     if (-not [string]::IsNullOrWhiteSpace($cachedInstaller)) {
       Write-Log "Using cached Windows Admin Center installer after winget failure"
@@ -494,7 +620,7 @@ function Save-WacInstallerFromWinget {
     return ""
   }
 
-  Write-Log "Downloaded installer with winget: $installer"
+  Write-Log "Downloaded installer with winget: {0}" -FormatArgs @($installer)
   return $installer
 }
 
@@ -512,12 +638,12 @@ function Save-WacInstallerFromAkaMs {
       Invoke-WebRequest -Uri "https://aka.ms/WACDownload" -OutFile $target -UseBasicParsing -ErrorAction Stop
     }
   } catch {
-    Write-Log ("aka.ms download failed: {0}" -f $_.Exception.Message) "WARN"
+    Write-Log "aka.ms download failed: {0}" "WARN" -FormatArgs @($_.Exception.Message)
     return ""
   }
 
   if (Test-Path -LiteralPath $target) {
-    Write-Log "Downloaded installer from aka.ms: $target"
+    Write-Log "Downloaded installer from aka.ms: {0}" -FormatArgs @($target)
     return $target
   }
 
@@ -575,11 +701,11 @@ function Save-InnoExtractFromOfficialZip {
   New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
 
   $zipPath = Join-Path $downloadDir ("innoextract-{0}.zip" -f $script:InnoExtractVersion)
-  Write-Log "Downloading innoextract from $script:InnoExtractZipUrl" "STEP"
+  Write-Log "Downloading innoextract from {0}" "STEP" -FormatArgs @($script:InnoExtractZipUrl)
   try {
     Invoke-WebRequest -Uri $script:InnoExtractZipUrl -OutFile $zipPath -UseBasicParsing -ErrorAction Stop
   } catch {
-    Write-Log ("innoextract official zip download failed: {0}" -f $_.Exception.Message) "WARN"
+    Write-Log "innoextract official zip download failed: {0}" "WARN" -FormatArgs @($_.Exception.Message)
     return ""
   }
 
@@ -590,7 +716,7 @@ function Save-InnoExtractFromOfficialZip {
 
   $expanded = Expand-InnoExtractZip -ZipPath $zipPath -DestinationPath (Join-Path $downloadDir "expanded-official")
   if ($expanded) {
-    Write-Log "Downloaded and expanded innoextract official zip: $expanded"
+    Write-Log "Downloaded and expanded innoextract official zip: {0}" -FormatArgs @($expanded)
     return $expanded
   }
 
@@ -607,7 +733,7 @@ function Test-TargetArchitecture {
 
   $os = Get-CimInstance Win32_OperatingSystem
   $arch = $os.OSArchitecture
-  Write-Log ("OS: {0}; Version={1}; Build={2}; Arch={3}; ProductType={4}; SKU={5}" -f $os.Caption, $os.Version, $os.BuildNumber, $arch, $os.ProductType, $os.OperatingSystemSKU)
+  Write-Log "OS: {0}; Version={1}; Build={2}; Arch={3}; ProductType={4}; SKU={5}" -FormatArgs @($os.Caption, $os.Version, $os.BuildNumber, $arch, $os.ProductType, $os.OperatingSystemSKU)
 
   if ($arch -notmatch "64" -or $env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
     throw "This script is intentionally scoped to Windows x64. Current OSArchitecture=$arch PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE."
@@ -660,6 +786,39 @@ function Get-InstallerProductVersion {
   $version = (Get-Item -LiteralPath $Path -ErrorAction Stop).VersionInfo.ProductVersion
   if ([string]::IsNullOrWhiteSpace($version)) { return "" }
   return $version.Trim()
+}
+
+function Get-WacGatewayFileVersion {
+  param([Parameter(Mandatory = $true)][string]$Path)
+
+  # Compare the fixed numeric version of the same executable on both sides.
+  $unknown = (Get-Text 'UnknownGatewayVersion') -f $Path
+  try {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+  } catch {
+    throw ("{0} {1}" -f $unknown, $_.Exception.Message)
+  }
+  if ([string]::IsNullOrWhiteSpace($info.FileVersion)) { throw $unknown }
+  $version = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+  if ($version -eq [version]'0.0.0.0') { throw $unknown }
+  return $version
+}
+
+function Test-WacUpdateRequired {
+  param(
+    [Parameter(Mandatory = $true)][string]$InstalledGateway,
+    [Parameter(Mandatory = $true)][string]$PackageGateway
+  )
+
+  $installed = Get-WacGatewayFileVersion $InstalledGateway
+  $candidate = Get-WacGatewayFileVersion $PackageGateway
+  if ($candidate -lt $installed) { throw ((Get-Text 'OlderGatewayVersion') -f $candidate, $installed) }
+  if ($candidate -eq $installed) {
+    Write-Log 'WAC is already up to date (version {0}).' -FormatArgs @($installed) -Phase 'AlreadyCurrent'
+    return $false
+  }
+  Write-Log 'Updating WAC from {0} to {1}.' -FormatArgs @($installed, $candidate)
+  return $true
 }
 
 function Test-WacAdministrationTemplate {
@@ -729,7 +888,7 @@ function Stop-And-DeleteService {
 
   $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
   if ($svc) {
-    Write-Log "Stopping service $Name"
+    Write-Log "Stopping service {0}" -FormatArgs @($Name)
     Stop-Service -Name $Name -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
   [void](Invoke-LoggedProcess -FilePath "sc.exe" -ArgumentList @("delete", $Name) -LogOutputOnSuccess:$false)
@@ -1108,15 +1267,15 @@ function Write-CertificateDiagnostics {
 
   $dnsNames = @(Get-CertificateDnsNames -Certificate $Certificate) -join ", "
   if ([string]::IsNullOrWhiteSpace($dnsNames)) { $dnsNames = "<none>" }
-  Write-Log "Certificate selected: Thumbprint=$($Certificate.Thumbprint) Subject=$($Certificate.Subject)"
-  Write-Log "Certificate DNS names: $dnsNames"
+  Write-Log "Certificate selected: Thumbprint={0} Subject={1}" -FormatArgs @($Certificate.Thumbprint, $Certificate.Subject)
+  Write-Log "Certificate DNS names: {0}" -FormatArgs @($dnsNames)
 }
 
 function Get-OrCreateCertificate {
   if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
     $cert = Get-Item -LiteralPath ("Cert:\LocalMachine\My\{0}" -f $CertificateThumbprint) -ErrorAction Stop
     Assert-SuppliedCertificateUsableForWac -Certificate $cert
-    Write-Log "Using supplied certificate thumbprint $($cert.Thumbprint)"
+    Write-Log "Using supplied certificate thumbprint {0}" -FormatArgs @($cert.Thumbprint)
     return $cert
   }
 
@@ -1131,7 +1290,7 @@ function Get-OrCreateCertificate {
     Select-Object -First 1
 
   if ($cert) {
-    Write-Log "Reusing self-signed certificate $($cert.Thumbprint)"
+    Write-Log "Reusing self-signed certificate {0}" -FormatArgs @($cert.Thumbprint) -Phase "Certificate"
     return $cert
   }
 
@@ -1140,10 +1299,10 @@ function Get-OrCreateCertificate {
     Where-Object { Test-ReusableGeneratedCertificate -Certificate $_ } |
     Select-Object -First 1
   if ($staleCert) {
-    Write-Log "Existing certificate $($staleCert.Thumbprint) does not cover required WAC names; creating a new one" "WARN"
+    Write-Log "Existing certificate {0} does not cover required WAC names; creating a new one" "WARN" -FormatArgs @($staleCert.Thumbprint)
   }
 
-  Write-Log "Creating self-signed certificate for $EndpointFqdn"
+  Write-Log "Creating self-signed certificate for {0}" -FormatArgs @($EndpointFqdn) -Phase "Certificate"
   $newCertSubject = if ($effectiveSubject.StartsWith("CN=")) { $effectiveSubject } else { "CN=$effectiveSubject" }
   $keySecurity = New-Object System.Security.AccessControl.FileSecurity
   $keySecurity.SetSecurityDescriptorSddlForm("O:SYG:SYD:AI(A;;GAGR;;;SY)(A;;GAGR;;;NS)(A;;GAGR;;;BA)")
@@ -1171,11 +1330,11 @@ function Ensure-TrustedCertificate {
   $rootPath = "Cert:\LocalMachine\Root\{0}" -f $Certificate.Thumbprint
   $trusted = Get-Item -LiteralPath $rootPath -ErrorAction SilentlyContinue
   if ($trusted) {
-    Write-Log "Certificate already trusted in LocalMachine Root: $($Certificate.Thumbprint)"
+    Write-Log "Certificate already trusted in LocalMachine Root: {0}" -FormatArgs @($Certificate.Thumbprint)
     return
   }
 
-  Write-Log "Trusting certificate in LocalMachine Root: $($Certificate.Thumbprint)"
+  Write-Log "Trusting certificate in LocalMachine Root: {0}" -FormatArgs @($Certificate.Thumbprint)
   $tmp = Join-Path (Get-WacMaintenanceDirectory) ([guid]::NewGuid().ToString('N') + '.cer')
   try {
     Export-Certificate -Cert $Certificate -FilePath $tmp -Type CERT | Out-Null
@@ -1202,7 +1361,7 @@ function Get-CertificateCommonName {
 function Grant-CertificatePrivateKeyAcl {
   param([Parameter(Mandatory = $true)]$Certificate)
 
-  Write-Log "Granting NETWORK SERVICE access to certificate private key"
+  Write-Log "Granting NETWORK SERVICE access to certificate private key" -Phase "Certificate"
   $paths = New-Object System.Collections.Generic.List[string]
   $foundCandidates = 0
 
@@ -1227,7 +1386,7 @@ function Grant-CertificatePrivateKeyAcl {
       }
     }
   } catch {
-    Write-Log ("Could not resolve certificate private key via .NET API: {0}" -f $_.Exception.Message) "WARN"
+    Write-Log "Could not resolve certificate private key via .NET API: {0}" "WARN" -FormatArgs @($_.Exception.Message)
   } finally {
     if ($rsaKey -and ($rsaKey -is [System.IDisposable])) {
       $rsaKey.Dispose()
@@ -1274,7 +1433,7 @@ function Configure-AppSettings {
     [Parameter(Mandatory = $true)]$Certificate
   )
 
-  Write-Log "Configuring appsettings.json"
+  Write-Log "Configuring appsettings.json" -Phase "Config"
   $json = Read-WacAppSettingsJson -AppSettingsPath $AppSettingsPath
   $certSubject = Get-CertificateCommonName -Certificate $Certificate
   $service0 = "https://{0}:{1}" -f $ServiceFqdn, $ServicePortStart
@@ -1321,7 +1480,7 @@ function Configure-AppSettings {
 function Register-HttpSys {
   param([Parameter(Mandatory = $true)]$Certificate)
 
-  Write-Log "Registering HTTP.SYS for port $Port"
+  Write-Log "Registering HTTP.SYS for port {0}" -FormatArgs @($Port) -Phase "HttpSys"
   Remove-HttpSysBinding -BindingPort $Port
   $binding = Invoke-LoggedProcess -FilePath "netsh.exe" -ArgumentList @("http", "add", "sslcert", "ipport=0.0.0.0:$Port", "certhash=$($Certificate.Thumbprint)", "appid=$script:AppId", "certstorename=MY") -LogOutputOnSuccess:$false
   if ($binding.ExitCode -ne 0 -or (Get-WacHttpBindingHash $Port) -ne $Certificate.Thumbprint) {
@@ -1332,7 +1491,7 @@ function Register-HttpSys {
 }
 
 function Register-Firewall {
-  Write-Log "Registering firewall rules"
+  Write-Log "Registering firewall rules" -Phase "Firewall"
   Get-NetFirewallRule -DisplayName "Windows Admin Center*" -ErrorAction SilentlyContinue |
     Remove-NetFirewallRule -ErrorAction SilentlyContinue
 
@@ -1342,7 +1501,7 @@ function Register-Firewall {
   }
 
   $remoteAddress = if ($NetworkAccess -eq "LocalSubnet") { "LocalSubnet" } else { "Any" }
-  Write-Log "NetworkAccess=$NetworkAccess RemoteAddress=$remoteAddress"
+  Write-Log "NetworkAccess={0} RemoteAddress={1}" -FormatArgs @($NetworkAccess, $remoteAddress)
   New-NetFirewallRule -DisplayName "Windows Admin Center HTTPS $Port" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress $remoteAddress | Out-Null
   New-NetFirewallRule -DisplayName "Windows Admin Center service ports $ServicePortStart-$ServicePortEnd" -Direction Inbound -Action Allow -Protocol TCP -LocalPort "$ServicePortStart-$ServicePortEnd" -RemoteAddress $remoteAddress | Out-Null
 }
@@ -1372,7 +1531,7 @@ function Get-WinRmTrustedHostsValue {
   try {
     return [string](Get-Item -Path WSMan:\localhost\Client\TrustedHosts -ErrorAction Stop).Value
   } catch {
-    Write-Log ("Could not read WinRM TrustedHosts: {0}" -f $_.Exception.Message) "WARN"
+    Write-Log "Could not read WinRM TrustedHosts: {0}" "WARN" -FormatArgs @($_.Exception.Message)
     return $null
   }
 }
@@ -1432,7 +1591,7 @@ function Register-Services {
   $svcExe = Join-Path $InstallDir "Service\WindowsAdminCenter.exe"
   $accountExe = Join-Path $InstallDir "Service\WindowsAdminCenterAccountManagement.exe"
 
-  Write-Log "Registering services"
+  Write-Log "Registering services" -Phase "Services"
   [void](Invoke-LoggedProcess -FilePath "sc.exe" -ArgumentList @("create", $script:ServiceName, "type=", "own", "start=", "auto", "depend=", "winrm", "obj=", "NT AUTHORITY\NetworkService", "binPath=", "`"$svcExe`"", "DisplayName=", "Windows Admin Center") -LogOutputOnSuccess:$false)
   [void](Invoke-LoggedProcess -FilePath "sc.exe" -ArgumentList @("description", $script:ServiceName, "Manage remote Windows computers from web service.") -LogOutputOnSuccess:$false)
 
@@ -1492,7 +1651,7 @@ function Initialize-Database {
     return
   }
 
-  Write-Log "Initializing WAC database"
+  Write-Log "Initializing WAC database" -Phase "Database"
   $result = Invoke-LoggedProcess -FilePath $efBundle -WorkingDirectory $serviceDir -LogOutputOnSuccess:$false
   if ($result.ExitCode -ne 0) {
     throw "efbundle.exe failed with exit code $($result.ExitCode). See $script:LogPath"
@@ -1525,7 +1684,7 @@ function Get-WacMarkerValue {
 }
 
 function Assert-WacMarkerDirectories {
-  param($Marker, [switch]$ProtectedMarker)
+  param($Marker, [switch]$ProtectedMarker, [switch]$RequireGatewayService)
   $recorded = [IO.Path]::GetFullPath($Marker.installDir).TrimEnd('\')
   # A legacy marker must describe the directory from which it was read.
   if ((-not $ProtectedMarker -or $script:OriginalBoundParameters.ContainsKey('DataDir')) -and
@@ -1540,6 +1699,8 @@ function Assert-WacMarkerDirectories {
     if ($installed.PathName.Trim('"') -ne [IO.Path]::Combine($recorded, 'Service', 'WindowsAdminCenter.exe')) {
       throw 'The installation directory does not match the registered gateway service.'
     }
+  } elseif ($RequireGatewayService) {
+    throw (Get-Text 'MissingGatewayService')
   } elseif (-not $ProtectedMarker) {
     throw 'Cannot verify the legacy installation directory without the registered gateway service.'
   }
@@ -1608,7 +1769,7 @@ function Write-WacSetupMarker {
     architectureOverride = [bool]$SkipArchitectureCheck
   }
   Write-WacProtectedMarker $marker
-  Write-Log "Wrote setup marker: $markerPath"
+  Write-Log "Wrote setup marker: {0}" -FormatArgs @($markerPath)
 }
 
 function Complete-WacGatewaySetup {
@@ -1623,9 +1784,9 @@ function Complete-WacGatewaySetup {
   }
 
   if (Test-TcpPort -TcpPort $Port) {
-    Write-Log "TCP port $Port is listening"
+    Write-Log "TCP port {0} is listening" -FormatArgs @($Port) -Phase "PortCheck"
   } else {
-    Write-Log "Service is running but TCP port $Port did not accept a local connection yet" "WARN"
+    Write-Log "Service is running but TCP port {0} did not accept a local connection yet" "WARN" -FormatArgs @($Port)
   }
 
   $probeNames = if ($CertificateThumbprint) { @($EndpointFqdn, $ServiceFqdn) } else { Get-RequiredGeneratedCertificateDnsNames }
@@ -1647,7 +1808,7 @@ function Remove-WacFirewallRules {
 function Invoke-WacUninstall {
   Write-Log "Uninstalling Windows Admin Center" "STEP"
   Assert-WacInstallLayout
-  Move-WacLegacyMarker -Marker $setupMarker
+  Save-WacRecoveryMarker -Marker $setupMarker
   Remove-WacRenewalTask
   Stop-And-DeleteService $script:ServiceName
   Stop-And-DeleteService $script:AccountServiceName
@@ -1657,26 +1818,27 @@ function Invoke-WacUninstall {
   $previousTrustedHosts = Get-WacMarkerValue -Marker $setupMarker -Name "previousTrustedHosts"
   Restore-WinRmTrustedHosts -PreviousValue $previousTrustedHosts
 
-  Write-Log "Removing install directory: $InstallDir"
+  Write-Log "Removing install directory: {0}" -FormatArgs @($InstallDir)
   if ([IO.Directory]::Exists($InstallDir)) {
     Assert-WacLocalPath $InstallDir
     [IO.Directory]::Delete($InstallDir, $true)
   }
 
   if ($PurgeData) {
-    Write-Log "Removing WAC data directory: $DataDir" "WARN"
+    Write-Log "Removing WAC data directory: {0}" "WARN" -FormatArgs @($DataDir)
     if ([IO.Directory]::Exists($DataDir)) {
       Assert-WacLocalPath $DataDir
       [IO.Directory]::Delete($DataDir, $true)
     }
   } else {
-    Write-Log "Keeping WAC data directory: $DataDir"
+    Write-Log "Keeping WAC data directory: {0}" -FormatArgs @($DataDir)
   }
   Remove-WacSetupMarker
 }
 
 . (Join-Path $PSScriptRoot 'wac-certificate.ps1')
 
+$freshDir = $null
 $setupLock = $null
 try {
   Assert-Admin
@@ -1690,8 +1852,9 @@ try {
   }
   $markerPath = Get-WacReadableMarkerPath $DataDir
   $setupMarker = Read-WacSetupMarker -Path $markerPath
+  if (($RefreshInstaller -or $RequireSetupMarker) -and -not $setupMarker) { throw (Get-Text "MissingUpdateMarker") }
   if ($setupMarker) {
-    Assert-WacMarkerDirectories -Marker $setupMarker -ProtectedMarker:($markerPath -eq (Get-WacProtectedMarkerPath))
+    Assert-WacMarkerDirectories -Marker $setupMarker -ProtectedMarker:($markerPath -eq (Get-WacProtectedMarkerPath)) -RequireGatewayService:$RefreshInstaller
   }
   if ($RenewCertificate) {
     if (-not $setupMarker) { throw 'Certificate recovery requires an existing WAC wrapper marker.' }
@@ -1707,16 +1870,15 @@ try {
   }
 
   if ($Uninstall) {
-    Write-Log "InstallDir=$InstallDir" "STEP"
-    Write-Log "DataDir=$DataDir"
-    Write-Log "Port=$Port PurgeData=$([bool]$PurgeData)"
+    Write-Log "InstallDir={0}" "STEP" -FormatArgs @($InstallDir)
+    Write-Log "DataDir={0}" -FormatArgs @($DataDir)
+    Write-Log "Port={0} PurgeData={1}" -FormatArgs @($Port, [bool]$PurgeData)
     if ($PSCmdlet.ShouldProcess($InstallDir, "Uninstall Windows Admin Center")) {
       Invoke-WacUninstall
     }
     Write-Host ""
     Write-UserText "UninstallComplete"
     Write-UserText "LogPath" @($script:LogPath)
-    Wait-IfRequested
     return
   }
 
@@ -1724,21 +1886,23 @@ try {
 
   if ($RefreshInstaller) {
     if ($InstallerPath -or $SkipExtraction) { throw '-RefreshInstaller requires a fresh online installer and extraction.' }
-    if (-not $setupMarker -and (Get-Service -Name $script:ServiceName -ErrorAction SilentlyContinue)) {
-      throw 'Cannot upgrade a running installation without its wrapper marker. Check -DataDir.'
-    }
-    $freshDir = Join-Path (Get-InstallerDownloadDirectory) ([guid]::NewGuid().ToString('N'))
+    # Keep long WAC module paths within innoextract's limit under the protected directory.
+    $stagePath = Join-Path (Get-WacMaintenanceDirectory) ([IO.Path]::GetRandomFileName())
+    $freshDir = (New-Item -ItemType Directory -Path $stagePath -ErrorAction Stop).FullName
     $InstallerPath = Save-WacInstallerFromAkaMs -DownloadDir $freshDir
-    if (-not $InstallerPath) { throw 'A fresh Microsoft installer could not be downloaded.' }
+    if (-not $InstallerPath) { throw (Get-Text "FreshDownloadFailed") }
     if (-not $ExtractOut) { $ExtractOut = Join-Path $freshDir 'payload' }
-    if (Test-Path -LiteralPath $ExtractOut) { throw 'Refresh requires a new extraction directory.' }
+    if (Test-Path -LiteralPath $ExtractOut) { throw (Get-Text "FreshDirectoryRequired") }
   }
-  if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Get-DefaultInstallerPath }
+  if ([string]::IsNullOrWhiteSpace($InstallerPath)) {
+    Write-Log "Looking for a signed local WAC installer"
+    $InstallerPath = Get-DefaultInstallerPath
+  }
   if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Get-CachedWacInstaller }
   if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Save-WacInstallerFromWinget }
   if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Save-WacInstallerFromAkaMs }
   if ([string]::IsNullOrWhiteSpace($InstallerPath) -or -not (Test-Path -LiteralPath $InstallerPath)) {
-    throw "Windows Admin Center installer was not found locally and download failed. Pass -InstallerPath."
+    throw (Get-Text "InstallerMissing")
   }
   $InstallerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
 
@@ -1746,31 +1910,31 @@ try {
     $ExtractOut = Join-Path $env:ProgramData "WACSetup\payload"
   }
 
-  Write-Log "InstallerPath=$InstallerPath" "STEP"
-  Write-Log "ExtractOut=$ExtractOut"
-  Write-Log "InstallDir=$InstallDir"
-  Write-Log "DataDir=$DataDir"
-  Write-Log "Port=$Port ServicePortRange=$ServicePortStart-$ServicePortEnd EndpointFqdn=$EndpointFqdn ServiceFqdn=$ServiceFqdn"
-  Write-Log "SoftwareUpdateMode=$SoftwareUpdateMode DiagnosticDataMode=$DiagnosticDataMode NetworkAccess=$NetworkAccess TrustedHostsMode=$TrustedHostsMode WinRmHttpsMode=$WinRmHttpsMode"
-  Write-Log ("Language={0}" -f $script:Language)
+  Write-Log "InstallerPath={0}" "STEP" -FormatArgs @($InstallerPath)
+  Write-Log "ExtractOut={0}" -FormatArgs @($ExtractOut)
+  Write-Log "InstallDir={0}" -FormatArgs @($InstallDir)
+  Write-Log "DataDir={0}" -FormatArgs @($DataDir)
+  Write-Log "Port={0} ServicePortRange={1}-{2} EndpointFqdn={3} ServiceFqdn={4}" -FormatArgs @($Port, $ServicePortStart, $ServicePortEnd, $EndpointFqdn, $ServiceFqdn)
+  Write-Log "SoftwareUpdateMode={0} DiagnosticDataMode={1} NetworkAccess={2} TrustedHostsMode={3} WinRmHttpsMode={4}" -FormatArgs @($SoftwareUpdateMode, $DiagnosticDataMode, $NetworkAccess, $TrustedHostsMode, $WinRmHttpsMode)
+  Write-Log "Language={0}" -FormatArgs @($script:Language)
   Write-UserText "RunningInstaller"
 
   $sig = Get-AuthenticodeSignature -LiteralPath $InstallerPath
-  Write-Log "Installer signature status: $($sig.Status)"
+  Write-Log "Installer signature status: {0}" -FormatArgs @($sig.Status)
   if ($sig.Status -ne "Valid") { throw "Installer signature is not valid: $($sig.StatusMessage)" }
   if ($null -eq $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch "(^|,\s*)O=Microsoft Corporation(,|$)") {
-    throw "Installer signature is valid, but the signer is not Microsoft Corporation."
+    throw (Get-Text "UnexpectedSigner")
   }
-  Write-Log "Installer signature signer: $($sig.SignerCertificate.Subject)"
+  Write-Log "Installer signature signer: {0}" -FormatArgs @($sig.SignerCertificate.Subject)
 
   if (-not $SkipExtraction) {
     if ([string]::IsNullOrWhiteSpace($InnoExtractPath)) { $InnoExtractPath = Get-DefaultInnoExtractPath }
     if ([string]::IsNullOrWhiteSpace($InnoExtractPath)) { $InnoExtractPath = Save-InnoExtract }
     if ([string]::IsNullOrWhiteSpace($InnoExtractPath) -or -not (Test-Path -LiteralPath $InnoExtractPath)) {
-      throw "innoextract.exe not found locally and download failed. Put it next to this script or pass -InnoExtractPath."
+      throw (Get-Text "ExtractorMissing")
     }
     $InnoExtractPath = (Resolve-Path -LiteralPath $InnoExtractPath).Path
-    Write-Log "Extracting installer payload with $InnoExtractPath" "STEP"
+    Write-Log "Extracting installer payload with {0}" "STEP" -FormatArgs @($InnoExtractPath) -Phase "Extract"
     New-Item -ItemType Directory -Path $ExtractOut -Force | Out-Null
     $extractResult = Invoke-LoggedProcess -FilePath $InnoExtractPath -ArgumentList @("--silent", "--output-dir", $ExtractOut, $InstallerPath)
     if ($extractResult.ExitCode -eq -1073741515) { throw (Get-Text "InnoExtractDllFailure") }
@@ -1786,6 +1950,10 @@ try {
   $accountExe = Join-Path $payloadApp 'Service\WindowsAdminCenterAccountManagement.exe'
   if (-not (Test-Path -LiteralPath $accountExe -PathType Leaf)) { throw "Missing Administration Mode service: $accountExe" }
   $adminTemplate = Resolve-WacAdministrationTemplate -PayloadApp $payloadApp
+  if ($RefreshInstaller) {
+    $installedGateway = Join-Path $InstallDir 'Service\WindowsAdminCenter.exe'
+    if (-not (Test-WacUpdateRequired -InstalledGateway $installedGateway -PackageGateway $payloadSvc)) { return }
+  }
   # Validate an operator-supplied certificate before touching the running installation.
   if ($CertificateThumbprint) {
     Assert-SuppliedCertificateUsableForWac -Certificate (Get-Item -LiteralPath "Cert:\LocalMachine\My\$CertificateThumbprint")
@@ -1793,14 +1961,14 @@ try {
 
   if ($PSCmdlet.ShouldProcess($InstallDir, "Install Windows Admin Center")) {
     Assert-WacInstallLayout
-    Move-WacLegacyMarker -Marker $setupMarker
-    Write-Log "Stopping/removing previous WAC services and bindings" "STEP"
+    Save-WacRecoveryMarker -Marker $setupMarker -ForUpdate:$RefreshInstaller
+    Write-Log "Stopping/removing previous WAC services and bindings" "STEP" -Phase "Cleanup"
     Stop-And-DeleteService $script:ServiceName
     Stop-And-DeleteService $script:AccountServiceName
     Unregister-UpdaterScheduledTask
     Remove-HttpSysBinding -BindingPort $Port
 
-    Write-Log "Copying files" "STEP"
+    Write-Log "Copying files" "STEP" -Phase "CopyFiles"
     Install-WacPayload -PayloadApp $payloadApp -PayloadData $payloadData -AdminTemplate $adminTemplate -SetupMarker $setupMarker
     New-Item -ItemType Directory -Path (Join-Path $DataDir "Logs"), (Join-Path $DataDir "Database") -Force | Out-Null
     $configLog = Join-Path $DataDir 'Logs\Configuration.log'
@@ -1821,7 +1989,7 @@ try {
     Register-Firewall
 
     if (-not $SkipPsRemoting) {
-      Write-Log "Enabling PowerShell remoting" "STEP"
+      Write-Log "Enabling PowerShell remoting" "STEP" -Phase "WinRm"
       Enable-PSRemoting -SkipNetworkProfileCheck -Force
       Set-Service -Name WinRM -StartupType Automatic
       Start-Service -Name WinRM
@@ -1843,10 +2011,10 @@ try {
     }
     Register-Services
 
-    Write-Log "Starting WindowsAdminCenter service" "STEP"
+    Write-Log "Starting WindowsAdminCenter service" "STEP" -Phase "Start"
     Start-Service -Name $script:ServiceName
     $svc = Wait-WacServiceRunning -Name $script:ServiceName
-    Write-Log "Service status: $($svc.Status)"
+    Write-Log "Service status: {0}" -FormatArgs @($svc.Status)
     if ($svc.Status -ne "Running") {
       throw "WindowsAdminCenter service is not running. Status=$($svc.Status). See $script:LogPath"
     }
@@ -1859,15 +2027,22 @@ try {
   Write-UserText "Complete"
   Write-UserText "OpenUrl" @($Port)
   Write-UserText "LogPath" @($script:LogPath)
-  Wait-IfRequested
 } catch {
-  Write-Log $_.Exception.Message "ERROR"
+  Write-Log "Setup failed: {0}" "ERROR" -FormatArgs @($_.Exception.Message)
   Write-Host ""
   Write-UserText "FailedLog" @($script:LogPath)
-  Wait-IfRequested
   exit 1
 } finally {
-  if ($setupLock) { $setupLock.Dispose() }
+  try {
+    if ($freshDir -and [IO.Directory]::Exists($freshDir)) {
+      Assert-WacLocalPath $freshDir
+      [IO.Directory]::Delete($freshDir, $true)
+    }
+  } catch {
+    Write-Log 'Could not remove temporary update directory {0}: {1}' 'WARN' -FormatArgs @($freshDir, $_.Exception.Message)
+  } finally {
+    if ($setupLock) { $setupLock.Dispose() }
+  }
 }
 
 

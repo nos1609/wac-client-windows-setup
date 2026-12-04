@@ -204,7 +204,7 @@ function Wait-WacTuiOnExit {
     [string]$Language = (Get-WacTuiLanguage -Language $script:ResolvedLanguage)
   )
 
-  if ($env:WAC_WAIT_ON_EXIT -ne "1") { return }
+  if ($env:WAC_TUI_WAIT_ON_EXIT -ne "1") { return }
   try {
     [void](Read-Host (Get-WacTuiUiText -Key "PressEnterToClose" -Language $Language))
   } catch {
@@ -539,6 +539,7 @@ function Get-WacTuiActionLabel {
 
   if ($Language -eq "Ru") {
     switch ($Config.Action) {
+      "Update" { return "обновление" }
       "Uninstall" { return "удаление" }
       "UninstallFull" { return "полное удаление" }
     }
@@ -550,6 +551,7 @@ function Get-WacTuiActionLabel {
   }
 
   switch ($Config.Action) {
+    "Update" { return "update" }
     "Uninstall" { return "uninstall" }
     "UninstallFull" { return "full uninstall" }
     default { return [string]$Config.InstallMode }
@@ -562,6 +564,7 @@ function Get-WacTuiReadyTitle {
     [string]$Language = "En"
   )
 
+  if ($Config.Action -eq "Update") { return Get-WacTuiUiText -Key "UpdateReady" -Language $Language }
   if (Test-WacTuiUninstallAction -Config $Config) {
     return Get-WacTuiUiText -Key "ReadyUninstallTitle" -Language $Language
   }
@@ -575,6 +578,7 @@ function Get-WacTuiPrimaryActionText {
   )
 
   switch ($Config.Action) {
+    "Update" { return Get-WacTuiUiText -Key "Update" -Language $Language }
     "Uninstall" { return Get-WacTuiUiText -Key "Uninstall" -Language $Language }
     "UninstallFull" { return Get-WacTuiUiText -Key "UninstallFull" -Language $Language }
     default { return Get-WacTuiUiText -Key "Install" -Language $Language }
@@ -587,6 +591,7 @@ function Get-WacTuiOperationTitle {
     [string]$Language = "En"
   )
 
+  if ($Config.Action -eq "Update") { return Get-WacTuiUiText -Key "Updating" -Language $Language }
   if (Test-WacTuiUninstallAction -Config $Config) {
     return Get-WacTuiUiText -Key "UninstallingTitle" -Language $Language
   }
@@ -596,9 +601,14 @@ function Get-WacTuiOperationTitle {
 function Get-WacTuiCompleteTitle {
   param(
     [Parameter(Mandatory = $true)]$Config,
-    [string]$Language = "En"
+    [string]$Language = "En",
+    [string]$FinalPhase = ""
   )
 
+  if ($Config.Action -eq "Update" -and $FinalPhase -eq "AlreadyCurrent") {
+    return Get-WacTuiPhaseLabel -Name $FinalPhase -Language $Language
+  }
+  if ($Config.Action -eq "Update") { return Get-WacTuiUiText -Key "UpdateComplete" -Language $Language }
   if (Test-WacTuiUninstallAction -Config $Config) {
     return Get-WacTuiUiText -Key "UninstallCompleteTitle" -Language $Language
   }
@@ -611,6 +621,7 @@ function Get-WacTuiDetailsTitle {
     [string]$Language = "En"
   )
 
+  if ($Config.Action -eq "Update") { return Get-WacTuiUiText -Key "UpdateDetails" -Language $Language }
   if (Test-WacTuiUninstallAction -Config $Config) {
     return Get-WacTuiUiText -Key "DetailsUninstallTitle" -Language $Language
   }
@@ -636,6 +647,13 @@ function New-WacTuiReadySummary {
       $dataLine,
       (Add-WacTuiUiDim -Text (Get-WacTuiUiText -Key "SummaryUninstallServices" -Language $Language)),
       (Add-WacTuiUiDim -Text (Get-WacTuiUiText -Key "SummaryUninstallNetwork" -Language $Language))
+    ))
+  }
+
+  if ($Config.Action -eq "Update") {
+    return ,([string[]]@(
+      (Get-WacTuiUiText -Key "UpdateSummary" -Language $Language)
+      (Format-WacTuiUiText -Key "SummaryOpen" -Language $Language -ArgumentList @($Config.Port))
     ))
   }
 
@@ -1212,6 +1230,21 @@ function Read-WacTuiWelcomeAction {
   }
 }
 
+function Get-WacTuiActionItems {
+  param($InstallState)
+
+  if ($null -ne $InstallState -and $InstallState.IsInstalledByThisSetup) {
+    [pscustomobject]@{ Action = "Update"; Key = "ActionUpdate"; Risk = "OK" }
+    [pscustomobject]@{ Action = "Uninstall"; Key = "ActionUninstall"; Risk = "WARN" }
+    [pscustomobject]@{ Action = "UninstallFull"; Key = "ActionUninstallFull"; Risk = "DANGER" }
+    [pscustomobject]@{ Action = "Express"; Key = "ActionRepair"; Risk = "OK" }
+    [pscustomobject]@{ Action = "Custom"; Key = "ActionChange"; Risk = "OK" }
+  } else {
+    [pscustomobject]@{ Action = "Express"; Key = "ModeExpress"; Risk = "OK" }
+    [pscustomobject]@{ Action = "Custom"; Key = "ModeCustom"; Risk = "OK" }
+  }
+}
+
 function New-WacTuiActionLines {
   param(
     [string]$Language = "En",
@@ -1230,16 +1263,7 @@ function New-WacTuiActionLines {
 
   $lines = New-Object System.Collections.ArrayList
   [void]$lines.Add((Add-WacTuiUiAccent -Text ("{0}{1}" -f (Get-WacTuiIcon -Name "Mode"), $modeLead)))
-  $actionItems = New-Object System.Collections.ArrayList
-  if ($InstallState.IsInstalledByThisSetup) {
-    [void]$actionItems.Add([pscustomobject]@{ Action = "Uninstall"; Key = "ActionUninstall"; Risk = "WARN" })
-    [void]$actionItems.Add([pscustomobject]@{ Action = "UninstallFull"; Key = "ActionUninstallFull"; Risk = "DANGER" })
-    [void]$actionItems.Add([pscustomobject]@{ Action = "Express"; Key = "ActionRepair"; Risk = "OK" })
-    [void]$actionItems.Add([pscustomobject]@{ Action = "Custom"; Key = "ActionChange"; Risk = "OK" })
-  } else {
-    [void]$actionItems.Add([pscustomobject]@{ Action = "Express"; Key = "ModeExpress"; Risk = "OK" })
-    [void]$actionItems.Add([pscustomobject]@{ Action = "Custom"; Key = "ModeCustom"; Risk = "OK" })
-  }
+  $actionItems = Get-WacTuiActionItems -InstallState $InstallState
   $index = 0
   foreach ($item in $actionItems) {
     $selected = ($SelectedIndex -eq $index)
@@ -1280,56 +1304,34 @@ function Read-WacTuiModeChoice {
   )
 
   $selectedIndex = 0
-  $modeIndex = 0
+  $actionItems = Get-WacTuiActionItems -InstallState $InstallState
+  $actionCount = $actionItems.Count
   while ($true) {
-    if ($null -eq $InstallState) {
-      $InstallState = [pscustomobject]@{ IsInstalledByThisSetup = $false; Config = (New-WacTuiConfig) }
-    }
-    $actionCount = if ($InstallState.IsInstalledByThisSetup) { 4 } else { 2 }
     Show-WacTuiFrame -Title (Get-WacTuiUiText -Key "ModeTitle" -Language $Language) -Lines (New-WacTuiModeLines -Language $Language -SelectedIndex $selectedIndex -InstallState $InstallState)
     $inputEvent = Read-WacTuiInput
     if ($inputEvent.Kind -eq "Resize") { continue }
     $key = $inputEvent.Key
     if ($key.VirtualKeyCode -eq 38 -or $key.VirtualKeyCode -eq 37) {
       $selectedIndex = Move-WacTuiSelection -SelectedIndex $selectedIndex -Delta -1 -ItemCount ($actionCount + 2)
-      if ($selectedIndex -lt $actionCount) { $modeIndex = $selectedIndex }
       continue
     }
     if ($key.VirtualKeyCode -eq 40 -or $key.VirtualKeyCode -eq 39) {
       $selectedIndex = Move-WacTuiSelection -SelectedIndex $selectedIndex -Delta 1 -ItemCount ($actionCount + 2)
-      if ($selectedIndex -lt $actionCount) { $modeIndex = $selectedIndex }
       continue
     }
-    if ($key.Character -match '^[1-4]$') {
+    if ($key.Character -match '^[1-9]$') {
       $requested = ([int]::Parse([string]$key.Character) - 1)
-      if ($requested -lt $actionCount) { $modeIndex = $requested; $selectedIndex = $requested }
+      if ($requested -lt $actionCount) { $selectedIndex = $requested }
       continue
     }
     if ([char]::ToUpperInvariant($key.Character) -eq "B") { return "Back" }
     if ([char]::ToUpperInvariant($key.Character) -eq "C") { return "Cancel" }
     if ($key.VirtualKeyCode -eq 13) {
-      if ($selectedIndex -lt $actionCount) { return (Resolve-WacTuiActionChoice -InstallState $InstallState -Index $selectedIndex) }
+      if ($selectedIndex -lt $actionCount) { return $actionItems[$selectedIndex].Action }
       if ($selectedIndex -eq $actionCount) { return "Back" }
       return "Cancel"
     }
   }
-}
-
-function Resolve-WacTuiActionChoice {
-  param(
-    $InstallState,
-    [int]$Index = 0
-  )
-  if ($InstallState.IsInstalledByThisSetup) {
-    switch ($Index) {
-      0 { return "Uninstall" }
-      1 { return "UninstallFull" }
-      2 { return "Express" }
-      default { return "Custom" }
-    }
-  }
-  if ($Index -eq 1) { return "Custom" }
-  return "Express"
 }
 
 function New-WacTuiReadyLines {
@@ -1395,19 +1397,10 @@ function Test-WacTuiAdmin {
 }
 
 function Get-WacTuiWindowsPowerShellPath {
-  $candidate = Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\powershell.exe"
-  if (Test-Path -LiteralPath $candidate) { return $candidate }
-
-  $command = Get-Command "powershell.exe" -ErrorAction SilentlyContinue
-  if ($command -and $command.Source) { return $command.Source }
-
-  return "powershell.exe"
-}
-
-function Get-WacTuiSudoPath {
-  $command = Get-Command "sudo.exe" -ErrorAction SilentlyContinue
-  if ($command -and $command.Source) { return $command.Source }
-  return ""
+  $systemDir = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    "Sysnative"
+  } else { "System32" }
+  return (Join-Path ([Environment]::GetFolderPath("Windows")) "$systemDir\WindowsPowerShell\v1.0\powershell.exe")
 }
 
 function Join-WacTuiCommandArgument {
@@ -1423,8 +1416,8 @@ function Join-WacTuiCommandArguments {
 
 function New-WacTuiInstallLogPath {
   $diagDir = "C:\WAC-Diag"
-  New-Item -ItemType Directory -Path $diagDir -Force | Out-Null
-  return (Join-Path $diagDir ("wac-setup-install-{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss")))
+  $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+  return (Join-Path $diagDir ("wac-setup-install-{0}-{1}.log" -f $stamp, [guid]::NewGuid().ToString("N")))
 }
 
 function New-WacTuiApplyProcessPlan {
@@ -1433,7 +1426,6 @@ function New-WacTuiApplyProcessPlan {
     [Parameter(Mandatory = $true)][string]$PowerShellPath,
     [string]$SetupEnginePath = "",
     [Parameter(Mandatory = $true)][string]$LogPath,
-    [string]$SudoPath = "",
     [bool]$IsAdmin = $false
   )
 
@@ -1442,6 +1434,7 @@ function New-WacTuiApplyProcessPlan {
   $engineArguments = New-Object System.Collections.ArrayList
   [void]$engineArguments.Add("-NoLogo")
   [void]$engineArguments.Add("-NoProfile")
+  [void]$engineArguments.Add("-NonInteractive")
   [void]$engineArguments.Add("-ExecutionPolicy")
   [void]$engineArguments.Add("Bypass")
   [void]$engineArguments.Add("-File")
@@ -1453,30 +1446,11 @@ function New-WacTuiApplyProcessPlan {
   [void]$engineArguments.Add("-LogPath")
   [void]$engineArguments.Add($LogPath)
 
-  $needsElevation = (-not $IsAdmin)
-  $usesSudo = ($needsElevation -and -not [string]::IsNullOrWhiteSpace($SudoPath))
-  $usesRunAs = ($needsElevation -and [string]::IsNullOrWhiteSpace($SudoPath))
-
-  $argumentList = New-Object System.Collections.ArrayList
-  if ($usesSudo) {
-    [void]$argumentList.Add($PowerShellPath)
-    foreach ($arg in ([string[]]$engineArguments.ToArray())) {
-      [void]$argumentList.Add($arg)
-    }
-  } else {
-    foreach ($arg in ([string[]]$engineArguments.ToArray())) {
-      [void]$argumentList.Add($arg)
-    }
-  }
-
   return [pscustomobject]@{
-    FilePath = if ($usesSudo) { $SudoPath } else { $PowerShellPath }
-    ArgumentList = [string[]]$argumentList.ToArray()
-    EngineFilePath = $PowerShellPath
-    EngineArgumentList = [string[]]$engineArguments.ToArray()
+    FilePath = $PowerShellPath
+    ArgumentList = [string[]]$engineArguments.ToArray()
     LogPath = $LogPath
-    UsesSudo = $usesSudo
-    UsesRunAs = $usesRunAs
+    UsesRunAs = -not $IsAdmin
   }
 }
 
@@ -1487,12 +1461,12 @@ function Convert-WacTuiInstallLogLine {
   )
 
   if ([string]::IsNullOrWhiteSpace($Line)) { return "" }
-  if ($Line -match "\]\s+\[(?:INFO|STEP|WARN|ERROR|USER)\]\s+(.+)$") {
+  if ($Line -match "\]\s+\[(?:INFO|STEP|WARN|ERROR|USER)\]\s+(?:\[phase=\w+\]\s+)?(.+)$") {
     $text = $matches[1].Trim()
   } else {
     $text = $Line.Trim()
   }
-  if ($text -match "^(RUN|EXIT)\b") { return "" }
+  if ($text -match "^(?:(?:RUN|EXIT)\b|Команда:|Код выхода )") { return "" }
   if ($text -match "^(processed file|Successfully processed|Failed processing)\b") { return "" }
   if ($Language -eq "Ru") {
     switch -Regex ($text) {
@@ -1618,10 +1592,7 @@ function New-WacTuiInstallStatusLines {
   [void]$lines.Add(("{0}{1}" -f (Get-WacTuiIcon -Name $operationIcon), (New-WacTuiProgressBar -Percent $progress.Percent -Width 42 -UseUnicode:(!$Ascii))))
   [void]$lines.Add(("{0}: {1}" -f (Get-WacTuiUiText -Key "StatusLabel" -Language $language), $phaseLabel))
   [void]$lines.Add(("{0}: {1}" -f (Get-WacTuiUiText -Key "LogLabel" -Language $language), $Plan.LogPath))
-  if ($Plan.UsesSudo) {
-    $sudoKey = if (Test-WacTuiUninstallAction -Config $Config) { "SudoOperationInline" } else { "SudoInline" }
-    [void]$lines.Add((Add-WacTuiUiDim -Text (Get-WacTuiUiText -Key $sudoKey -Language $language)))
-  } elseif ($Plan.UsesRunAs) {
+  if ($Plan.UsesRunAs) {
     [void]$lines.Add((Add-WacTuiUiDim -Text (Get-WacTuiUiText -Key "RunAsInline" -Language $language)))
   }
   [void]$lines.Add("")
@@ -1708,7 +1679,14 @@ function Add-WacTuiChildProcessOutputToLog {
   }
 
   if ($entries.Count -gt 0) {
-    Add-Content -LiteralPath $Plan.LogPath -Value ([string[]]$entries.ToArray()) -Encoding UTF8
+    try {
+      $directory = Split-Path -Parent $Plan.LogPath
+      if ($directory) { [void][IO.Directory]::CreateDirectory($directory) }
+      Add-Content -LiteralPath $Plan.LogPath -Value $entries.ToArray() -Encoding UTF8 -ErrorAction Stop
+    } catch {
+      $entries.Insert(0, $_.Exception.Message)
+      Write-Warning ($entries -join [Environment]::NewLine)
+    }
   }
 }
 
@@ -1769,10 +1747,9 @@ function Invoke-WacTuiApply {
   Assert-WacTuiMarkerState -InstallState $state -Language $Config.Language
   $setupEngine = Join-Path $script:ScriptRoot "wac-setup-engine.ps1"
   $powerShellPath = Get-WacTuiWindowsPowerShellPath
-  $sudoPath = Get-WacTuiSudoPath
   $logPath = New-WacTuiInstallLogPath
 
-  $plan = New-WacTuiApplyProcessPlan -Config $Config -PowerShellPath $powerShellPath -SetupEnginePath $setupEngine -LogPath $logPath -SudoPath $sudoPath -IsAdmin:(Test-WacTuiAdmin)
+  $plan = New-WacTuiApplyProcessPlan -Config $Config -PowerShellPath $powerShellPath -SetupEnginePath $setupEngine -LogPath $logPath -IsAdmin:(Test-WacTuiAdmin)
   $renderState = New-WacTuiInstallRenderState
   $installTitle = Get-WacTuiOperationTitle -Config $Config -Language $Config.Language
   $statusLines = New-WacTuiInstallStatusLines -Plan $plan -Config $Config -RenderState $renderState
@@ -1831,7 +1808,7 @@ function Invoke-WacTuiApply {
   }
   [void]$completeLines.Add(("{0}: {1}" -f (Get-WacTuiUiText -Key "LogLabel" -Language $Config.Language), $plan.LogPath))
 
-  Show-WacTuiFrame -Title (Get-WacTuiCompleteTitle -Config $Config -Language $Config.Language) -Lines ([string[]]$completeLines.ToArray())
+  Show-WacTuiFrame -Title (Get-WacTuiCompleteTitle -Config $Config -Language $Config.Language -FinalPhase $renderState.LastPhaseName) -Lines ([string[]]$completeLines.ToArray())
 }
 
 function Start-WacTuiWizard {
@@ -1839,7 +1816,7 @@ function Start-WacTuiWizard {
   $script:ResolvedLanguage = $resolvedLanguage
   $installState = Get-WacTuiInstallState
   Assert-WacTuiMarkerState -InstallState $installState -Language $resolvedLanguage
-  $config = $installState.Config
+  $config = $installState.Config.PSObject.Copy()
   $config.Language = $resolvedLanguage
   $platformRisk = Get-WacTuiCurrentPlatformRisk
   if ($platformRisk.Code -eq "Arm64Experimental") {
@@ -1886,6 +1863,15 @@ function Start-WacTuiWizard {
       if ($mode -eq "Cancel") {
         return $null
       }
+      if ($mode -eq "Update") {
+        $config = $installState.Config.PSObject.Copy()
+        $config.Language = $resolvedLanguage
+        $config.AcceptedTerms = $true
+        $config.Action = "Update"
+        $config.InstallMode = "Update"
+        if ($platformRisk.Code -eq "Arm64Experimental") { $config.SkipArchitectureCheck = $true }
+        break
+      }
       if ($mode -eq "Custom") {
         $config.Action = "Custom"
         $config.InstallMode = "Custom"
@@ -1899,6 +1885,7 @@ function Start-WacTuiWizard {
         $config.InstallMode = $mode
         break
       }
+      if ($installState.IsInstalledByThisSetup) { $config.KeepExistingData = $true }
       $config.Action = "Express"
       $config.InstallMode = "Express"
       break

@@ -1,4 +1,4 @@
-Describe 'WAC certificate maintenance' {
+﻿Describe 'WAC certificate maintenance' {
   BeforeAll {
     function Assert-FailsWith {
       param([scriptblock]$Operation, [string]$Expected)
@@ -327,7 +327,147 @@ Describe 'WAC certificate maintenance' {
     ((Get-WacUnsafeAccessMask $TestDrive) -band 0x156) | Should -Be 0x156
   }
 
+  Context 'Update version gate' {
+    BeforeAll {
+      function New-GatewayVersionFixture($Path, $Version) {
+        $typeName = 'GatewayFixture' + $Version.Replace('.', '_')
+        $source = '[assembly: System.Reflection.AssemblyFileVersion("{0}")] public class {1} {{}}' -f $Version, $typeName
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+          Add-Type -TypeDefinition $source -OutputAssembly $Path
+          return
+        }
+
+        # PowerShell Core's Add-Type omits the native VERSIONINFO read by Windows FileVersionInfo.
+        $syntax = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
+        $reference = [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location)
+        $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
+          [Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
+        $compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+          $typeName, [Microsoft.CodeAnalysis.SyntaxTree[]]@($syntax),
+          [Microsoft.CodeAnalysis.MetadataReference[]]@($reference), $options)
+        $output = [IO.MemoryStream]::new()
+        $resources = $compilation.CreateDefaultWin32Resources($true, $true, $null, $null)
+        try {
+          $result = $compilation.Emit($output, $null, $null, $resources)
+          if (-not $result.Success) { throw "Cannot create fixture for ${Version}: $($result.Diagnostics -join ', ')" }
+          [IO.File]::WriteAllBytes($Path, $output.ToArray())
+        } finally {
+          $resources.Dispose()
+          $output.Dispose()
+        }
+      }
+
+      # Use real PE version resources without installing or launching a gateway.
+      $versionFixtures = @{}
+      foreach ($version in '2.6.9.18', '2.6.10.1', '3.0.0.6', '0.0.0.0') {
+        $path = Join-Path $TestDrive ("gateway-$version.dll")
+        New-GatewayVersionFixture $path $version
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion | Should -Be $version
+        $versionFixtures[$version] = $path
+      }
+      $versionFixtures['missing'] = Join-Path $TestDrive 'absent.exe'
+      $versionFixtures['unversioned'] = Join-Path $TestDrive 'plain.exe'
+      [IO.File]::WriteAllText($versionFixtures['unversioned'], 'no version resource')
+    }
+
+    BeforeEach {
+      . (Join-Path $root 'wac-setup-engine.ps1') -WhatIf -Language En -LogPath (Join-Path $TestDrive 'update.log')
+    }
+
+    It 'rejects a leftover protected marker when the gateway service is absent' {
+      if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+        function Get-CimInstance { param($ClassName,$Filter) }
+      }
+      Mock Get-CimInstance { $null }
+      $marker = [pscustomobject]@{installDir=$TestDrive; dataDir=$DataDir}
+      Assert-FailsWith { Assert-WacMarkerDirectories $marker -ProtectedMarker -RequireGatewayService } 'registered WindowsAdminCenter service'
+    }
+
+    It 'leaves the installation before marker migration or service changes on an equal update' {
+      $mainBody = $ast.EndBlock.Statements[-1].Body
+      $gate = @($mainBody.Statements | Where-Object {
+        $_ -is [Management.Automation.Language.IfStatementAst] -and
+          $_.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-WacUpdateRequired' }, $false)
+      })
+      $gate.Count | Should -Be 1
+      foreach ($command in 'Save-WacRecoveryMarker','Stop-And-DeleteService','Install-WacPayload') {
+        $mutation = $mainBody.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $command }, $false)
+        ($gate[0].Extent.EndOffset -lt $mutation.Extent.StartOffset) | Should -Be $true
+      }
+      # Run the actual engine gate. A statement after it can run only if the gate allows it.
+      $runGate = [scriptblock]::Create($gate[0].Extent.Text + [Environment]::NewLine + "'continue setup'")
+      $InstallDir = Join-Path $TestDrive 'installed'
+      $serviceDir = New-Item -ItemType Directory -Path (Join-Path $InstallDir 'Service') -Force
+      Copy-Item -LiteralPath $versionFixtures['2.6.9.18'] -Destination (Join-Path $serviceDir.FullName 'WindowsAdminCenter.exe')
+      $RefreshInstaller = $true
+      $payloadSvc = $versionFixtures['2.6.9.18']
+      @(& $runGate).Count | Should -Be 0
+      $payloadSvc = $versionFixtures['2.6.10.1']
+      (& $runGate) | Should -Be 'continue setup'
+    }
+
+    It 'cleans only its staging directory on early return and releases the lock' {
+      $setupLock = [IO.MemoryStream]::new()
+      $freshDir = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'owned-stage')).FullName
+      $ExtractOut = [IO.Directory]::CreateDirectory((Join-Path $TestDrive 'caller-payload')).FullName
+      [IO.File]::WriteAllText((Join-Path $freshDir 'installer.exe'), 'fixture')
+      $keep = Join-Path $ExtractOut 'keep.txt'
+      [IO.File]::WriteAllText($keep, 'keep')
+      Mock Assert-WacLocalPath {} -ParameterFilter { $Path -eq $freshDir }
+
+      $cleanup = $ast.EndBlock.Statements[-1].Finally.Extent.Text
+      & ([scriptblock]::Create('try { return } finally ' + $cleanup))
+      [IO.Directory]::Exists($freshDir) | Should -Be $false
+      [IO.File]::ReadAllText($keep) | Should -Be 'keep'
+      $setupLock.CanRead | Should -Be $false
+    }
+
+    It 'allows only a numerically newer gateway' {
+      (Test-WacUpdateRequired $versionFixtures['2.6.9.18'] $versionFixtures['2.6.10.1']) | Should -Be $true
+    }
+
+    It 'reports an equal gateway version as current and skips the update' {
+      $script:Language = 'Ru'
+      (Test-WacUpdateRequired $versionFixtures['3.0.0.6'] $versionFixtures['3.0.0.6']) | Should -Be $false
+      $line = [IO.File]::ReadAllLines($script:LogPath)[-1]
+      $line | Should -Match 'уже актуальна'
+      $line | Should -Match '\[phase=AlreadyCurrent\]'
+    }
+
+    It 'refuses a downgrade' {
+      Assert-FailsWith { Test-WacUpdateRequired $versionFixtures['3.0.0.6'] $versionFixtures['2.6.10.1'] } 'older'
+    }
+
+    It 'fails closed for unknown versions on either side' {
+      foreach ($invalid in 'missing','unversioned','0.0.0.0') {
+        Assert-FailsWith { Test-WacUpdateRequired $versionFixtures[$invalid] $versionFixtures['3.0.0.6'] } 'Cannot determine'
+        Assert-FailsWith { Test-WacUpdateRequired $versionFixtures['3.0.0.6'] $versionFixtures[$invalid] } 'Cannot determine'
+      }
+    }
+  }
+
   Context 'Upgrade directory fixtures' {
+    It 'keeps the WAC 2611 module path below the Windows extractor limit' {
+      Mock Get-WacMaintenanceDirectory { $TestDrive }
+      Mock Save-WacInstallerFromAkaMs { Join-Path $DownloadDir 'setup.exe' }
+      $RefreshInstaller = $true
+      $SkipExtraction = $false
+      $InstallerPath = $ExtractOut = $null
+      $stageUpdate = $ast.EndBlock.Statements[-1].Body.Statements | Where-Object {
+        $_ -is [Management.Automation.Language.IfStatementAst] -and
+          $_.Find({ param($n) $n -is [Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -eq 'Save-WacInstallerFromAkaMs' }, $false) -and
+          $_.Clauses[0].Item1.Extent.Text -eq '$RefreshInstaller'
+      }
+      . ([scriptblock]::Create($stageUpdate.Extent.Text))
+      $maintenanceRoot = (Get-Item -LiteralPath $TestDrive).FullName
+      (Split-Path -Parent $freshDir) | Should -Be $maintenanceRoot
+      $module = 'Microsoft.WindowsAdminCenter.ConversionAgentRegistration'
+      $relativeOutput = $ExtractOut.Substring($maintenanceRoot.Length).Replace('/', '\')
+      $modulePath = "C:\Program Files\WacClientCertificateMaintenance$relativeOutput\app\Enterprise\ConversionAgent\PowerShellModules\$module\$module.psd1"
+      $modulePath.Length | Should -BeLessThan 260
+    }
+
     It 'preserves data for this install and persists the chosen default (<case>)' -TestCases @(
       @{case='refresh existing data'; refresh=$true; existing=$true; marked=$false; keep=$false; preserve=$true}
       @{case='refresh with marker'; refresh=$true; existing=$false; marked=$true; keep=$false; preserve=$true}
@@ -369,6 +509,55 @@ Describe 'WAC certificate maintenance' {
       (Test-Path -LiteralPath $connection) | Should -Be ($existing -and $preserve)
       (Test-Path -LiteralPath (Join-Path $DataDir 'seed.txt')) | Should -Be (-not $preserve)
       [IO.File]::ReadAllText((Join-Path $DataDir 'UX/index.html')) | Should -Be 'updated'
+    }
+
+    It 'keeps the database on repair after an update stops during service cleanup' {
+      $InstallDir = Join-Path $TestDrive 'program'
+      $DataDir = Join-Path $TestDrive 'data'
+      $database = New-Item -ItemType Directory -Path (Join-Path $DataDir 'Database') -Force
+      $connection = Join-Path $database.FullName 'connection.txt'
+      [IO.File]::WriteAllText($connection, 'saved connection')
+      $markerPath = Join-Path $TestDrive 'protected-marker.json'
+      $marker = [pscustomobject]@{
+        installedBy = 'wac-client-windows-setup'; installDir = $InstallDir; dataDir = $DataDir; keepExistingData = $false
+      }
+      Write-WacJsonAtomic $markerPath $marker
+      Mock Get-WacProtectedMarkerPath { $markerPath }
+      Mock Assert-WacLocalPath {}
+      Mock Grant-WacMarkerReadAccess {}
+      Mock Assert-WacInstallLayout {}
+      Mock Stop-And-DeleteService { throw 'simulated interruption' }
+      Mock Write-Log {}
+
+      # Run the actual cleanup up to the first service operation, then start a separate repair.
+      $stop = $ast.EndBlock.Statements[-1].Body.Find({
+        param($node)
+        $node -is [Management.Automation.Language.PipelineAst] -and
+          $node.Extent.Text -eq 'Stop-And-DeleteService $script:ServiceName'
+      }, $true)
+      $stop | Should -Not -BeNullOrEmpty
+      $statements = $stop.Parent.Statements | Where-Object { $_.Extent.EndOffset -le $stop.Extent.EndOffset } |
+        ForEach-Object { $_.Extent.Text }
+      $script:ServiceName = "WindowsAdminCenter"
+      $setupMarker = $marker
+      $RefreshInstaller = $true
+      Assert-FailsWith ([scriptblock]::Create($statements -join [Environment]::NewLine)) 'simulated interruption'
+      $saved = Read-WacSetupMarker -Path $markerPath
+      $saved.keepExistingData | Should -Be $true
+      (ConvertFrom-WacSetupMarker $saved).KeepExistingData | Should -Be $true
+
+      $RefreshInstaller = $false
+      $script:KeepExistingData = $false
+      $script:OriginalBoundParameters = @{}
+      Apply-WacSetupMarkerDefaults $saved
+      $script:KeepExistingData | Should -Be $true
+      Mock Set-WacDirectorySecurity {}
+      Mock Assert-WacCodeAccess {}
+      $app = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'payload/Service') -Force
+      $template = Join-Path $app.FullName 'settings.json'
+      [IO.File]::WriteAllText($template, '{}')
+      Install-WacPayload -PayloadApp $app.Parent.FullName -PayloadData (Join-Path $TestDrive 'defaults') -AdminTemplate $template -SetupMarker $saved
+      [IO.File]::ReadAllText($connection) | Should -Be 'saved connection'
     }
 
     It 'rebuilds legacy code trees while preserving the database on upgrade' {

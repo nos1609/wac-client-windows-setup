@@ -37,6 +37,7 @@ function ConvertFrom-WacSetupMarker {
   param([Parameter(Mandatory = $true)]$Marker)
 
   $config = New-WacTuiConfig
+  $config.KeepExistingData = [bool]$Marker.keepExistingData
   if ($Marker.installDir) { $config.InstallDir = [string]$Marker.installDir }
   if ($Marker.dataDir) { $config.DataDir = [string]$Marker.dataDir }
   if ($Marker.port) { $config.Port = [int]$Marker.port }
@@ -175,6 +176,17 @@ function ConvertTo-WacSetupEngineArguments {
   )
 
   $arguments = New-Object System.Collections.ArrayList
+
+  if ($Config.Action -eq "Update") {
+    # Read the saved settings under the engine's maintenance lock.
+    [void]$arguments.Add("-RefreshInstaller")
+    [void]$arguments.Add("-RequireSetupMarker")
+    [void]$arguments.Add("-KeepExistingData")
+    Add-WacArgument $arguments "DataDir" $Config.DataDir
+    Add-WacArgument $arguments "Language" $Config.Language
+    Add-WacSwitchArgument $arguments "SkipArchitectureCheck" $Config.SkipArchitectureCheck
+    return ,([string[]]$arguments.ToArray())
+  }
 
   Add-WacArgument $arguments "InstallerPath" $Config.InstallerPath
   Add-WacArgument $arguments "InnoExtractPath" $Config.InnoExtractPath

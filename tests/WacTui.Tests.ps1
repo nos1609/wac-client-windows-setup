@@ -340,7 +340,7 @@ Describe "WacTui.Progress" {
     )
     $progress = Get-WacTuiProgressFromLogLines -Lines $lines
     $progress.PhaseName | Should Be "PortCheck"
-    $progress.Percent | Should Be 100
+    $progress.Percent | Should Be 99
   }
 
   It "returns localized install phase labels" {
@@ -409,13 +409,11 @@ Describe "wac-setup-engine.ps1" {
     $errors.Count | Should Be 0
   }
 
-  It "prefers Windows Terminal for elevated rerun when wt.exe is available" {
-    $scriptPath = Join-Path $RepoRoot "wac-setup-engine.ps1"
-    $text = Get-Content -LiteralPath $scriptPath -Raw
-    $text.Contains("function Get-WindowsTerminalPath") | Should Be $true
-    $text.Contains("wt.exe") | Should Be $true
-    $text.Contains("function Get-WindowsTerminalElevationArgumentString") | Should Be $true
-    $text.Contains("WAC elevated - WAC") | Should Be $true
+  It "requests shell elevation and exits the unelevated engine with its result" {
+    $text = Get-Content -LiteralPath (Join-Path $RepoRoot "wac-setup-engine.ps1") -Raw
+    $text.Contains('$startInfo.UseShellExecute = $true') | Should Be $true
+    $text.Contains('$startInfo.Verb = "runas"') | Should Be $true
+    $text.Contains('if (-not (Test-Admin)) { exit (Invoke-SelfElevated) }') | Should Be $true
   }
 
   It "recognizes localized certutil private-key container names" {
@@ -715,7 +713,7 @@ Describe "wac-setup-engine.ps1" {
     $scriptPath = Join-Path $RepoRoot "wac-setup-engine.ps1"
     $text = Get-Content -LiteralPath $scriptPath -Raw
     $text.Contains('if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Get-CachedWacInstaller }') | Should Be $true
-    $text.Contains('Using cached Windows Admin Center installer: $installer') | Should Be $true
+    $text.Contains('Using cached Windows Admin Center installer: {0}') | Should Be $true
   }
 
   It "rejects cached installers that fail Authenticode validation before download fallback" {
@@ -962,7 +960,7 @@ Describe "WacTui apply planning" {
     $plain.Contains("Удалить") | Should Be $false
 
     $withUninstall = New-WacTuiActionLines -Language "Ru" -SelectedIndex 0 -InstallState $installed | ForEach-Object { Remove-WacTuiSelectedLinePrefix -Text (Remove-WacTuiAnsi -Text $_) }
-    ($withUninstall | Where-Object { $_ -match "Удалить Windows Admin Center" } | Select-Object -First 1).Trim().StartsWith("1.") | Should Be $true
+    ($withUninstall | Where-Object { $_ -match "Удалить Windows Admin Center" } | Select-Object -First 1).Trim().StartsWith("2.") | Should Be $true
     (($withUninstall -join "`n").Contains("Удалить полностью")) | Should Be $true
   }
 
@@ -990,7 +988,7 @@ Describe "WacTui apply planning" {
       "[01:00:03] [INFO] TCP port 6600 is listening",
       "Лог:  C:\WAC-Diag\wac.log"
     )
-    $plan = [pscustomobject]@{ LogPath = $logPath; UsesSudo = $true }
+    $plan = [pscustomobject]@{ LogPath = $logPath; UsesRunAs = $true }
     $status = (New-WacTuiInstallStatusLines -Plan $plan -Config $config) -join "`n"
     $status.Contains("Extract") | Should Be $false
     $status.Contains("PortCheck") | Should Be $false
@@ -1013,7 +1011,7 @@ Describe "WacTui apply planning" {
     $config.Language = "Ru"
     $logPath = Join-Path $env:TEMP "wac-empty-tail-test.log"
     Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
-    $plan = [pscustomobject]@{ LogPath = $logPath; UsesSudo = $true; UsesRunAs = $false }
+    $plan = [pscustomobject]@{ LogPath = $logPath; UsesRunAs = $true }
     $emptyLines = New-WacTuiInstallStatusLines -Plan $plan -Config $config
     Set-Content -LiteralPath $logPath -Encoding UTF8 -Value @(
       "[01:00:00] [STEP] Extracting installer payload with tools\innoextract.exe",
@@ -1037,7 +1035,7 @@ Describe "WacTui apply planning" {
     $mode = New-WacTuiFrame -Title "Mode" -Lines (New-WacTuiModeLines -Language "Ru" -SelectedIndex 3) -Width 120 -UseUnicode:$false
     $custom = New-WacTuiFrame -Title "Custom" -Lines (New-WacTuiCustomLines -Config $config -Language "Ru" -SelectedIndex 19) -Width 120 -UseUnicode:$false
     $details = New-WacTuiFrame -Title "Details" -Lines (New-WacTuiDetailsLines -Config $config -Language "Ru" -SelectedIndex 0) -Width 120 -UseUnicode:$false
-    $statusPlan = [pscustomobject]@{ LogPath = "C:\WAC-Diag\missing-wac-visual-test.log"; UsesSudo = $true; UsesRunAs = $false }
+    $statusPlan = [pscustomobject]@{ LogPath = "C:\WAC-Diag\missing-wac-visual-test.log"; UsesRunAs = $true }
     $status = New-WacTuiFrame -Title "Install" -Lines (New-WacTuiInstallStatusLines -Plan $statusPlan -Config $config) -Width 120 -UseUnicode:$false
     (($mode -join "`n").Contains("🧭")) | Should Be $true
     (($custom -join "`n").Contains("⚙️") -or ($custom -join "`n").Contains("⚙")) | Should Be $true
@@ -1086,7 +1084,7 @@ Describe "WacTui apply planning" {
     $config = New-WacTuiConfig
     $script:WacTuiUseVisuals = $true
     $installed = [pscustomobject]@{ IsInstalledByThisSetup = $true; Config = $config }
-    $frame = New-WacTuiFrame -Title "Mode" -Lines (New-WacTuiModeLines -Language "Ru" -SelectedIndex 1 -InstallState $installed) -Width 120 -UseUnicode:$false
+    $frame = New-WacTuiFrame -Title "Mode" -Lines (New-WacTuiModeLines -Language "Ru" -SelectedIndex 2 -InstallState $installed) -Width 120 -UseUnicode:$false
     $dangerLine = (@($frame | Where-Object { (Remove-WacTuiAnsi -Text $_).Contains("Удалить полностью") }))[0]
     $dangerLine.Contains("$([char]27)[37;41m") | Should Be $true
     $dangerLine.Contains("$([char]27)[7m") | Should Be $false
@@ -1156,7 +1154,7 @@ Describe "WacTui apply planning" {
     $readyText.Contains("Удаление") | Should Be $false
     $readyText.Contains("Данные: удалить") | Should Be $true
 
-    $plan = [pscustomobject]@{ LogPath = "C:\WAC-Diag\missing-wac-uninstall-test.log"; UsesSudo = $true; UsesRunAs = $false }
+    $plan = [pscustomobject]@{ LogPath = "C:\WAC-Diag\missing-wac-uninstall-test.log"; UsesRunAs = $true }
     $status = New-WacTuiFrame -Title (Get-WacTuiOperationTitle -Config $config -Language "Ru") -Lines (New-WacTuiInstallStatusLines -Plan $plan -Config $config) -Width 120 -UseUnicode:$false
     $statusText = ($status | ForEach-Object { Remove-WacTuiAnsi -Text $_ }) -join "`n"
     $statusText.Contains("Удаление Windows Admin Center") | Should Be $true
@@ -1199,7 +1197,7 @@ Describe "WacTui process invocation" {
     $plan.ArgumentList -contains "D:\pkg\wac-setup-engine.ps1" | Should Be $true
     $plan.ArgumentList -contains "-LogPath" | Should Be $true
     $plan.ArgumentList -contains "C:\WAC-Diag\wac-test.log" | Should Be $true
-    $plan.UsesSudo | Should Be $false
+    $plan.ArgumentList -contains "-NonInteractive" | Should Be $true
   }
 
   It "builds uninstall process arguments without purging data by default" {
@@ -1220,25 +1218,14 @@ Describe "WacTui process invocation" {
     $plan.ArgumentList -contains "-PurgeData" | Should Be $true
   }
 
-  It "wraps the setup engine in sudo instead of opening a second admin window" {
+  It "runs the engine itself under UAC without interactive input" {
     $config = New-WacTuiConfig
     $config.AcceptedTerms = $true
-    $plan = New-WacTuiApplyProcessPlan -Config $config -PowerShellPath "powershell.exe" -SetupEnginePath "D:\pkg\wac-setup-engine.ps1" -LogPath "C:\WAC-Diag\wac-test.log" -SudoPath "sudo.exe" -IsAdmin:$false
-    $plan.FilePath | Should Be "sudo.exe"
-    $plan.ArgumentList[0] | Should Be "powershell.exe"
-    $plan.ArgumentList -contains "-File" | Should Be $true
-    $plan.UsesSudo | Should Be $true
-    $plan.UsesRunAs | Should Be $false
-  }
-
-  It "falls back to runas elevation when Windows sudo is not available" {
-    $config = New-WacTuiConfig
-    $config.AcceptedTerms = $true
-    $plan = New-WacTuiApplyProcessPlan -Config $config -PowerShellPath "powershell.exe" -SetupEnginePath "D:\pkg\wac-setup-engine.ps1" -LogPath "C:\WAC-Diag\wac-test.log" -SudoPath "" -IsAdmin:$false
+    $plan = New-WacTuiApplyProcessPlan -Config $config -PowerShellPath "powershell.exe" -SetupEnginePath "D:\pkg\wac-setup-engine.ps1" -LogPath "C:\WAC-Diag\wac-test.log" -IsAdmin:$false
     $plan.FilePath | Should Be "powershell.exe"
     $plan.ArgumentList[0] | Should Be "-NoLogo"
     $plan.ArgumentList -contains "-File" | Should Be $true
-    $plan.UsesSudo | Should Be $false
+    $plan.ArgumentList -contains "-NonInteractive" | Should Be $true
     $plan.UsesRunAs | Should Be $true
   }
 
@@ -1276,7 +1263,7 @@ Describe "WacTui process invocation" {
       FilePath = $powerShellPath
       ArgumentList = [string[]]@("-NoProfile", "-Command", "Write-Output ok")
       LogPath = "C:\WAC-Diag\wac-test.log"
-      UsesSudo = $false
+      UsesRunAs = $false
     }
     $runner = Invoke-WacTuiProcessHidden -Plan $plan
     $runner.Process.WaitForExit()
@@ -1300,23 +1287,22 @@ Describe "WacTui process invocation" {
     $config.Language = "En"
     $plan = [pscustomobject]@{
       LogPath = "C:\WAC-Diag\missing-wac-test.log"
-      UsesSudo = $true
+      UsesRunAs = $true
     }
     $lines = New-WacTuiInstallStatusLines -Plan $plan -Config $config
     $lines -is [string[]] | Should Be $true
     ($lines -join "`n") | Should Match "UAC"
   }
 
-  It "shows a localized runas fallback hint when sudo is unavailable" {
+  It "shows the localized UAC prompt hint" {
     $config = New-WacTuiConfig
     $config.Language = "Ru"
     $plan = [pscustomobject]@{
       LogPath = "C:\WAC-Diag\missing-wac-test.log"
-      UsesSudo = $false
       UsesRunAs = $true
     }
     $lines = New-WacTuiInstallStatusLines -Plan $plan -Config $config
-    ($lines -join "`n").Contains("Windows sudo не найден") | Should Be $true
+    ($lines -join "`n").Contains("Подтвердите запрос UAC") | Should Be $true
     ($lines -join "`n").Contains("журнал") | Should Be $true
   }
 
@@ -1328,7 +1314,7 @@ Describe "WacTui process invocation" {
       "[01:00:00] [STEP] Extracting installer payload with tools\innoextract.exe",
       "[01:00:01] [INFO] Registering services"
     )
-    $plan = [pscustomobject]@{ LogPath = $logPath; UsesSudo = $true }
+    $plan = [pscustomobject]@{ LogPath = $logPath; UsesRunAs = $true }
     $state = New-WacTuiInstallRenderState
     [void](New-WacTuiInstallStatusLines -Plan $plan -Config $config -RenderState $state)
     $state.LastPercent | Should Be 88
